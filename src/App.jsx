@@ -1,358 +1,1184 @@
-import React, { useEffect, useState } from 'react';
-import { Row, Col, ListGroup, Card, Button, Table, Spinner } from 'react-bootstrap';
-import FileUploader from './FileUploader/FileUploader.jsx';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  buildExportGroups,
-  getFormUploadedDocumentsObjectFromExcel,
-  getFormUploadedDocumentsObjectFromTxt,
-} from './utils';
+  FiArchive,
+  FiBarChart2,
+  FiCheck,
+  FiChevronLeft,
+  FiChevronRight,
+  FiCommand,
+  FiDownload,
+  FiFileText,
+  FiHome,
+  FiPrinter,
+  FiSearch,
+  FiShoppingBag,
+  FiTrash2,
+  FiUploadCloud,
+  FiRotateCcw,
+  FiX,
+} from 'react-icons/fi';
 import * as XLSX from 'xlsx';
+import { getNextLanguage, localizeError, messages } from './i18n.js';
+import { getImportOrders, removeUploadedCategory } from './import-queue.js';
+import { parseUploadedSheet, parseUploadedTextFile } from './utils.js';
 import './App.css';
 
-import { saveAs } from 'file-saver';
-import { getDateTime } from './utils';
+const today = () => {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+};
 
-export default function App() {
-  const [formUploadedDocumentsObject, setFormUploadedDocumentsObject] =
-    useState(null);
+const navigation = [
+  { id: 'home', icon: FiHome },
+  { id: 'inventory', icon: FiArchive },
+  { id: 'bulkSale', icon: FiShoppingBag },
+  { id: 'bulkReturn', icon: FiRotateCcw },
+  { id: 'import', icon: FiUploadCloud },
+  { id: 'sales', icon: FiShoppingBag },
+  { id: 'reports', icon: FiBarChart2 },
+];
 
-  const [files, setFiles] = useState([]);
-  const [txtFiles, setTxtFiles] = useState([]);
-  const [txtConversionFiles, setTxtConversionFiles] = useState([]);
-  const [isConvertingTxt, setIsConvertingTxt] = useState(false);
-  const [txtConversionError, setTxtConversionError] = useState('');
-  const [disabledButtons, setDisabledButtons] = useState({});
-  const [txtDisabledButtons, setTxtDisabledButtons] = useState({});
-  const [txtUploadedDocumentsObject, setTxtUploadedDocumentsObject] =
-    useState(null);
+const csvValue = (value) => `"${String(value ?? '').replaceAll('"', '""')}"`;
+const filePart = (value) =>
+  String(value || '').trim().replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, '_') || 'cards';
+const encodeBase64 = (value) => {
+  const bytes = new TextEncoder().encode(value);
+  let binary = '';
+  bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
+  return btoa(binary);
+};
+const cardExportRows = (cards, sale = {}) => cards.map((card) => ({
+  SerialNumber: card.serial,
+  PIN: card.pin,
+  Denomination: card.category,
+  Currency: '',
+  ExpiryDate: card.expiresOn || '',
+  ProductSKU: card.category,
+  State: card.status,
+  OwnerId: '',
+  CardID: card.cardId,
+  Source: sale.source || card.source || '',
+  Company: sale.company || card.company || '',
+  FileNumber: sale.fileNumber || card.printId || '',
+  SaleDate: sale.saleDate || card.saleDate || '',
+  Batch: card.batch || '',
+}));
 
-  const onFileChange = (e) => setFiles(e.target.files);
-  const onTxtFileChange = (e) => setTxtFiles(e.target.files);
-  const onTxtConversionFileChange = (e) => {
-    setTxtConversionFiles(e.target.files);
-    setTxtConversionError('');
+function App() {
+  const [language, setLanguage] = useState('ar');
+  const t = messages[language];
+  const direction = language === 'ar' ? 'rtl' : 'ltr';
+  const [activePage, setActivePage] = useState('home');
+  const [cards, setCards] = useState([]);
+  const [totalCards, setTotalCards] = useState(0);
+  const [dashboard, setDashboard] = useState({ total: 0, available: 0, sold: 0, soldToday: 0, categories: [] });
+  const [sales, setSales] = useState([]);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [salesSearch, setSalesSearch] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [offset, setOffset] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
+  const inventoryRequest = useRef(0);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadingImportFiles, setLoadingImportFiles] = useState(false);
+  const [uploadingImportId, setUploadingImportId] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const [importRows, setImportRows] = useState([]);
+  const [importBatches, setImportBatches] = useState(() => new Map());
+  const [importMetadata, setImportMetadata] = useState({ supplier: '' });
+  const nextImportRowId = useRef(0);
+  const importOrders = useMemo(() => getImportOrders(importRows, importBatches), [importRows, importBatches]);
+  const [saleDialogOpen, setSaleDialogOpen] = useState(false);
+  const [saleForm, setSaleForm] = useState({ company: '', source: '', saleDate: today() });
+  const [pendingSaleExport, setPendingSaleExport] = useState(null);
+  const [selectedSale, setSelectedSale] = useState(null);
+  const [saleCards, setSaleCards] = useState([]);
+  const [savingSale, setSavingSale] = useState(false);
+  const [bulkSaleForm, setBulkSaleForm] = useState({ category: '', quantity: '', company: '', source: '', saleDate: today(), exportFormat: 'pdf' });
+  const [savingBulkSale, setSavingBulkSale] = useState(false);
+  const [returningCard, setReturningCard] = useState(null);
+  const [savingReturn, setSavingReturn] = useState(false);
+  const [returnFilters, setReturnFilters] = useState({ query: '', category: '', offset: 0, pageSize: 25, range: null });
+  const [rangeReturnMode, setRangeReturnMode] = useState(false);
+  const [returnRangeForm, setReturnRangeForm] = useState({ type: 'serial', from: '', to: '' });
+  const [rangeMatches, setRangeMatches] = useState(null);
+  const [pendingRangeReturn, setPendingRangeReturn] = useState(null);
+  const [returnIds, setReturnIds] = useState([]);
+  const [bulkReturnOpen, setBulkReturnOpen] = useState(false);
+  const [savingBulkReturn, setSavingBulkReturn] = useState(false);
+  const isBulkReturn = activePage === 'bulkReturn';
+  const cardQuery = isBulkReturn ? returnFilters.query : search;
+  const cardCategory = isBulkReturn ? returnFilters.category : categoryFilter;
+  const cardOffset = isBulkReturn ? returnFilters.offset : offset;
+  const cardPageSize = isBulkReturn ? returnFilters.pageSize : pageSize;
+  const cardReturnRange = isBulkReturn ? returnFilters.range : null;
+
+  const toggleLanguage = () => {
+    setLanguage(getNextLanguage);
   };
-  const onDeleteTxtConversionFileHandler = () => {
-    setTxtConversionFiles([]);
-    setTxtConversionError('');
-  };
 
-  useEffect(() => {
-    getFormUploadedDocumentsObjectFromExcel(
-      files,
-      setFormUploadedDocumentsObject
-    );
-  }, [files]);
+  const loadData = useCallback(async () => {
+    if (!window.cardApp) {
+      setLoading(false);
+      setNotice({ type: 'error', text: t.noDesktopBridge });
+      return;
+    }
 
-  useEffect(() => {
-    getFormUploadedDocumentsObjectFromTxt(
-      txtFiles,
-      setTxtUploadedDocumentsObject
-    );
-  }, [txtFiles]);
-
-  const formUploadedDocumentsArrayOfArrays =
-    formUploadedDocumentsObject &&
-    Object.entries(formUploadedDocumentsObject)?.map(([key, val], i) => {
-      return val;
-    });
-
-  // Getting formUploadedDocumentsFlattenedArray from formUploadedDocumentsArrayOfArrays
-  const formUploadedDocumentsFlattenedArray = formUploadedDocumentsArrayOfArrays
-    ?.flat()
-    .filter((card) => {
-      return card.sn && card.pin;
-    });
-
-  const finalFormUploadedDocumentsArrayOfArrays = buildExportGroups(
-    formUploadedDocumentsFlattenedArray || []
-  );
-
-  const txtDocumentsArrayOfArrays =
-    txtUploadedDocumentsObject &&
-    Object.entries(txtUploadedDocumentsObject).map(([key, val]) => val);
-
-  const txtDocumentsFlattenedArray = txtDocumentsArrayOfArrays
-    ?.flat()
-    .filter((card) => card.sn && card.pin);
-
-  const finalTxtDocumentsArrayOfArrays = buildExportGroups(
-    txtDocumentsFlattenedArray || []
-  );
-
-  const onDeleteFileHandler = () => {
-    setFormUploadedDocumentsObject(null);
-    setFiles(null);
-    setDisabledButtons({});
-  };
-
-  const onDeleteTxtFileHandler = () => {
-    setTxtUploadedDocumentsObject(null);
-    setTxtFiles(null);
-    setTxtDisabledButtons({});
-  };
-
-  function exportFile(cardsArray, category, quantity, expirationDate, index) {
-    setDisabledButtons(prev => ({ ...prev, [index]: true }));
-    
-    const exportedWithdrawnCards = cardsArray?.map((card) => {
-      return `${card.sn},${card.pin},${expirationDate}\n`;
-    });
-
-    const exportedWithdrawnCardsString = exportedWithdrawnCards?.join('');
-    const exportedDocument = exportedWithdrawnCardsString.trim();
-    const blob = new Blob([exportedDocument], {
-      type: 'text/plain;charset=utf-8',
-    });
-    saveAs(blob, `${category}, ${quantity}, ${getDateTime()}.txt`);
-  }
-
-  function exportTxtFile(cardsArray, category, quantity, expirationDate, index) {
-    setTxtDisabledButtons(prev => ({ ...prev, [index]: true }));
-
-    const exportedWithdrawnCards = cardsArray?.map((card) =>
-      `${card.sn},${card.pin},${expirationDate}`
-    );
-    const exportedDocument = exportedWithdrawnCards?.join('\n') || '';
-    const blob = new Blob([exportedDocument], {
-      type: 'text/plain;charset=utf-8',
-    });
-    saveAs(blob, `${category}, ${quantity}, ${getDateTime()}.txt`);
-  }
-
-  async function convertTxtToExcel() {
-    const file = txtConversionFiles?.[0];
-    if (!file) return;
-
-    setIsConvertingTxt(true);
-    setTxtConversionError('');
+    const requestId = ++inventoryRequest.current;
+    setLoading(true);
     try {
-      const workbook = XLSX.read(await file.text(), {
-        type: 'string',
-        raw: true,
-      });
-      const firstSheet = workbook.SheetNames[0];
-      const worksheet = firstSheet && workbook.Sheets[firstSheet];
-      const hasData = worksheet &&
-        XLSX.utils
-          .sheet_to_json(worksheet, { header: 1, blankrows: false })
-          .some((row) => row.some((cell) => String(cell).trim()));
-      if (!hasData) {
-        setTxtConversionError('الملف النصي لا يحتوي على بيانات للتحويل.');
+      if (cardReturnRange && typeof window.cardApp.returnCardsByRange !== 'function') throw new Error(t.bulkReturnRestart);
+      const [summary, inventory, salesList] = await Promise.all([
+        window.cardApp.getDashboard(),
+        window.cardApp.listCards({
+          query: cardQuery,
+          status: isBulkReturn ? 'sold' : statusFilter,
+          category: cardCategory,
+          limit: cardPageSize,
+          offset: cardOffset,
+          returnRange: cardReturnRange,
+        }),
+        window.cardApp.listSales({ query: salesSearch, fromDate, toDate }),
+      ]);
+      if (requestId !== inventoryRequest.current) return;
+      if (cardReturnRange && !Array.isArray(inventory.returnMatches)) throw new Error(t.bulkReturnRestart);
+      const lastOffset = Math.max(0, (Math.ceil(inventory.total / cardPageSize) - 1) * cardPageSize);
+      if (cardOffset > lastOffset) {
+        if (isBulkReturn) setReturnFilters((current) => ({ ...current, offset: lastOffset }));
+        else setOffset(lastOffset);
         return;
       }
-
-      const outputName = /\.txt$/i.test(file.name)
-        ? file.name.replace(/\.txt$/i, '.xlsx')
-        : `${file.name}.xlsx`;
-      XLSX.writeFile(workbook, outputName);
+      setDashboard({
+        ...summary,
+        total: summary.total || 0,
+        available: summary.available || 0,
+        sold: summary.sold || 0,
+        soldToday: summary.soldToday || 0,
+      });
+      setCards(inventory.cards);
+      setTotalCards(inventory.total);
+      setSales(salesList);
+      if (isBulkReturn) setRangeMatches(cardReturnRange ? inventory.returnMatches : null);
     } catch (error) {
-      console.error(`Unable to convert ${file.name} to Excel`, error);
-      setTxtConversionError('تعذر تحويل الملف. تحقق من محتوى ملف TXT وحاول مجددًا.');
+      if (requestId !== inventoryRequest.current) return;
+      if (cardReturnRange) setRangeMatches(null);
+      console.error('Unable to load card inventory', error);
+      setNotice({ type: 'error', text: t.loadFailed(localizeError(error, language)) });
     } finally {
-      setIsConvertingTxt(false);
+      if (requestId === inventoryRequest.current) setLoading(false);
     }
+  }, [cardCategory, cardOffset, cardPageSize, cardQuery, cardReturnRange, fromDate, isBulkReturn, language, salesSearch, statusFilter, t, toDate]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  useEffect(() => {
+    document.documentElement.lang = language;
+    document.documentElement.dir = direction;
+    document.title = t.documentTitle;
+  }, [direction, language, t]);
+
+  useEffect(() => {
+    if (notice?.type !== 'success') return undefined;
+    const timeout = setTimeout(() => {
+      setNotice((current) => current === notice ? null : current);
+    }, 5000);
+    return () => clearTimeout(timeout);
+  }, [notice]);
+
+  const reportByCompany = useMemo(() => {
+    const groups = new Map();
+    sales.forEach((sale) => {
+      const entry = groups.get(sale.company) || { company: sale.company, transactions: 0, cards: 0 };
+      entry.transactions += 1;
+      entry.cards += sale.count;
+      groups.set(sale.company, entry);
+    });
+    return [...groups.values()].sort((a, b) => b.cards - a.cards);
+  }, [sales]);
+  const selectedSaleRecord = useMemo(
+    () => sales.find((sale) => sale.id === selectedSale),
+    [sales, selectedSale]
+  );
+
+  const flash = (type, text) => setNotice({ type, text });
+
+  const parseFile = async (file) => {
+    const extension = file.name.split('.').pop()?.toLowerCase();
+    let rows = [];
+    if (extension === 'txt' || extension === 'csv') {
+      rows = parseUploadedTextFile(await file.text(), file.name).rows;
+    } else if (['xls', 'xlsx'].includes(extension)) {
+      const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array', raw: true });
+      rows = workbook.SheetNames.flatMap((sheetName) =>
+        parseUploadedSheet(workbook.Sheets[sheetName]).rows
+      );
+    } else {
+      throw new Error(t.unsupportedFile);
+    }
+
+    return rows.map((row) => {
+      const [serial, pin, expiresOn, category] = row.split(',');
+      return { serial, pin, expiresOn, category };
+    });
+  };
+
+  const reserveImportBatch = async () => {
+    try {
+      const batchNumber = await window.cardApp.reserveBatchNumber();
+      if (!batchNumber) throw new Error('No batch number was returned.');
+      return { batchNumber };
+    } catch (error) {
+      console.error('Unable to generate card batch number', error);
+      return { errorMessage: t.batchGenerationFailed(localizeError(error, language)) };
+    }
+  };
+
+  const addImportFiles = async (event, kind) => {
+    const files = Array.from(event.currentTarget.files || []);
+    event.currentTarget.value = '';
+    if (!files.length || !window.cardApp) return;
+
+    setLoadingImportFiles(true);
+    setNotice(null);
+    const newRows = [];
+    const batches = new Map(importBatches);
+    for (const file of files) {
+      let cards = [];
+      let errorMessage = '';
+
+      try {
+        cards = await parseFile(file);
+        if (!cards.length) errorMessage = t.noValidCardsInFile(file.name);
+        else if (cards.some((card) => !card.category)) {
+          cards = [];
+          errorMessage = t.missingFileCategory;
+        }
+      } catch (error) {
+        errorMessage = error.message === 'Unsupported file format.'
+          ? t.unsupportedFile
+          : localizeError(error, language);
+      }
+
+      for (const category of new Set(cards.map((card) => card.category))) {
+        if (!batches.has(category)) batches.set(category, await reserveImportBatch());
+      }
+
+      newRows.push({
+        id: ++nextImportRowId.current,
+        file,
+        kind,
+        cards,
+        errorMessage,
+      });
+    }
+
+    setImportRows((current) => [...current, ...newRows]);
+    setImportBatches(batches);
+    setLoadingImportFiles(false);
+  };
+
+  const retryImportBatch = async (category) => {
+    setLoadingImportFiles(true);
+    const batch = await reserveImportBatch();
+    setImportBatches((current) => new Map(current).set(category, batch));
+    setLoadingImportFiles(false);
+  };
+
+  const uploadImportRow = async (row) => {
+    if (!row.cards.length || !row.batchNumber || !window.cardApp || uploadingImportId !== null) return;
+
+    setUploadingImportId(row.category);
+    setNotice(null);
+    try {
+      const result = await window.cardApp.importCards(row.cards, {
+        ...importMetadata,
+        batch: row.batchNumber,
+      });
+      setImportRows((current) => removeUploadedCategory(current, row.category));
+      setImportBatches((current) => {
+        const remaining = new Map(current);
+        remaining.delete(row.category);
+        return remaining;
+      });
+      setSelectedIds([]);
+      setOffset(0);
+      await loadData();
+      const message = `${row.category}: ${t.importSummary(result)}`;
+      flash(result.invalid || result.duplicates ? 'warning' : 'success', message);
+    } catch (error) {
+      console.error(`Unable to import category ${row.category}`, error);
+      flash('error', t.importFailed(localizeError(error, language)));
+    } finally {
+      setUploadingImportId(null);
+    }
+  };
+
+  const removeImportRow = (rowId) => {
+    if (uploadingImportId !== null || loadingImportFiles) return;
+    const remaining = importRows.filter((row) => row.id !== rowId);
+    const categories = new Set(remaining.flatMap((row) => row.cards.map((card) => card.category)));
+    setImportRows(remaining);
+    setImportBatches((current) => new Map([...current].filter(([category]) => categories.has(category))));
+  };
+
+  const saveCardsFile = async (format, exportCards, sale = null) => {
+    if (!exportCards.length || !window.cardApp) {
+      flash('warning', t.exportSelectionRequired);
+      return 'failed';
+    }
+    try {
+      const rows = format === 'txt'
+        ? exportCards.map((card) => ({
+          Pin: card.pin,
+          Serial: card.serial,
+          Company: sale?.company || card.company || '',
+        }))
+        : cardExportRows(exportCards, sale || {});
+      const text = [
+        Object.keys(rows[0]).map(csvValue).join(','),
+        ...rows.map((row) => Object.values(row).map(csvValue).join(',')),
+      ].join('\r\n');
+      const stem = [
+        sale?.company,
+        sale?.source,
+        sale?.fileNumber,
+        sale?.saleDate || today(),
+      ].filter(Boolean).map(filePart).join('_') || `cards_${today()}`;
+
+      if (format === 'pdf') {
+        const result = await window.cardApp.savePdf({
+          fileName: `${stem}.pdf`,
+          title: sale ? t.pdfSaleTitle(sale.company, sale.fileNumber) : t.cardList,
+          sale,
+          cards: exportCards,
+          language,
+        });
+        if (result.canceled) return 'canceled';
+        flash('success', t.pdfSaved);
+        return 'saved';
+      }
+
+      let data;
+      let extension = format;
+      if (format === 'xlsx') {
+        const workbook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(rows), 'Cards');
+        data = XLSX.write(workbook, { bookType: 'xlsx', type: 'base64' });
+      } else {
+        data = encodeBase64(text);
+      }
+      const result = await window.cardApp.saveFile({
+        fileName: `${stem}.${extension}`,
+        extension,
+        data,
+      });
+      if (result.canceled) return 'canceled';
+      flash('success', t.fileSaved(extension.toUpperCase()));
+      return 'saved';
+    } catch (error) {
+      console.error(`Unable to export ${format} file`, error);
+      const message = localizeError(error, language);
+      flash('error', sale ? t.saleExportFailed(message, sale.fileNumber, format.toUpperCase()) : t.exportFailed(message));
+      return 'failed';
+    }
+  };
+
+  const exportSelectedCards = async (format) => {
+    try {
+      const exportCards = await window.cardApp.getCardsByIds(selectedIds);
+      if (format === 'pdf' || format === 'txt') {
+        setPendingSaleExport({ cards: exportCards, format });
+        setSaleForm({ company: '', source: '', saleDate: today() });
+        setSaleDialogOpen(true);
+        return;
+      }
+      await saveCardsFile(format, exportCards);
+    } catch (error) {
+      console.error(`Unable to load selected cards for ${format} export`, error);
+      flash('error', t.selectionLoadFailed(localizeError(error, language)));
+    }
+  };
+
+  const exportSaleFile = async (format, sale, exportCards) => {
+    const result = await saveCardsFile(format, exportCards, sale);
+    if (result === 'saved') flash('success', t.saleExportSaved(sale.count, sale.fileNumber, format.toUpperCase()));
+    else if (result === 'canceled') flash('warning', t.saleExportCanceled(sale.fileNumber, format.toUpperCase()));
+  };
+
+  const submitBulkSale = async (event) => {
+    event.preventDefault();
+    if (savingBulkSale) return;
+    setSavingBulkSale(true);
+    try {
+      if (typeof window.cardApp.recordBulkSale !== 'function') throw new Error(t.bulkSaleRestart);
+      const { sale, cards: soldCards } = await window.cardApp.recordBulkSale({
+        ...bulkSaleForm, quantity: Number(bulkSaleForm.quantity),
+      });
+      setBulkSaleForm((current) => ({ ...current, quantity: '' }));
+      const soldIds = new Set(soldCards.map((card) => card.id));
+      setSelectedIds((current) => current.filter((id) => !soldIds.has(id)));
+      await loadData();
+      await exportSaleFile(bulkSaleForm.exportFormat, sale, soldCards);
+    } catch (error) {
+      console.error('Unable to record bulk card sale', error);
+      flash('error', t.saleFailed(localizeError(error, language)));
+    } finally {
+      setSavingBulkSale(false);
+    }
+  };
+
+  const toggleCardIds = (ids, setSelection) => {
+    if (!ids.length) return;
+    setSelection((current) => ids.every((id) => current.includes(id))
+      ? current.filter((id) => !ids.includes(id))
+      : [...new Set([...current, ...ids])]);
+  };
+
+  const submitSale = async (event) => {
+    event.preventDefault();
+    if (savingSale) return;
+    setSavingSale(true);
+    const cardsToExport = pendingSaleExport?.cards;
+    const format = pendingSaleExport?.format;
+    try {
+      const result = await window.cardApp.recordSale({
+        cardIds: cardsToExport ? cardsToExport.map((card) => card.id) : selectedIds,
+        exportFormat: format || null,
+        company: saleForm.company,
+        source: saleForm.source,
+        saleDate: saleForm.saleDate,
+      });
+      setSelectedIds([]);
+      setSaleDialogOpen(false);
+      setPendingSaleExport(null);
+      setSaleForm({ company: '', source: '', saleDate: today() });
+      await loadData();
+      if (cardsToExport) {
+        await exportSaleFile(format, {
+          ...result,
+          source: saleForm.source,
+        }, cardsToExport.map((card) => ({ ...card, status: 'sold' })));
+      } else {
+        flash('success', t.saleSaved(result.count, result.fileNumber));
+      }
+    } catch (error) {
+      console.error('Unable to record card sale', error);
+      flash('error', t.saleFailed(localizeError(error, language)));
+    } finally {
+      setSavingSale(false);
+    }
+  };
+
+  const openSaleDetails = async (saleId) => {
+    try {
+      const details = await window.cardApp.getSaleCards(saleId);
+      if (!details) throw new Error(t.saleNotFound);
+      setSelectedSale(saleId);
+      setSaleCards(details.cards);
+    } catch (error) {
+      console.error('Unable to load sale cards', error);
+      flash('error', t.saleLoadFailed(localizeError(error, language)));
+    }
+  };
+
+  const setSaleDateFilter = (setter, value) => {
+    setter(value);
+  };
+
+  const closeSaleDialog = () => {
+    if (savingSale) return;
+    setSaleDialogOpen(false);
+    setPendingSaleExport(null);
+  };
+
+  const confirmCardReturn = async (event) => {
+    event.preventDefault();
+    if (!returningCard || savingReturn) return;
+    setSavingReturn(true);
+    try {
+      await window.cardApp.returnCard(returningCard.id);
+      setReturningCard(null);
+      await loadData();
+      if (selectedSale) await openSaleDetails(selectedSale);
+      flash('success', t.cardReturned);
+    } catch (error) {
+      console.error('Unable to return card to inventory', error);
+      flash('error', t.cardReturnFailed(localizeError(error, language)));
+    } finally {
+      setSavingReturn(false);
+    }
+  };
+
+  const confirmBulkReturn = async (event) => {
+    event.preventDefault();
+    const ids = pendingRangeReturn ? pendingRangeReturn.matches.map((card) => card.id) : returnIds;
+    if (!ids.length || savingBulkReturn) return;
+    setSavingBulkReturn(true);
+    try {
+      const method = pendingRangeReturn ? 'returnCardsByRange' : 'returnCards';
+      if (typeof window.cardApp[method] !== 'function') throw new Error(t.bulkReturnRestart);
+      const result = await window.cardApp[method](pendingRangeReturn || ids);
+      const returnedIds = new Set(ids);
+      setReturnIds((current) => current.filter((id) => !returnedIds.has(id)));
+      setRangeMatches(null);
+      setBulkReturnOpen(false);
+      setPendingRangeReturn(null);
+      await loadData();
+      if (selectedSale) await openSaleDetails(selectedSale);
+      flash('success', t.cardsReturned(result.count));
+    } catch (error) {
+      if (pendingRangeReturn) {
+        setRangeMatches(null);
+        setBulkReturnOpen(false);
+        setPendingRangeReturn(null);
+      }
+      console.error('Unable to return selected cards to inventory', error);
+      flash('error', t.cardReturnFailed(localizeError(error, language)));
+    } finally {
+      setSavingBulkReturn(false);
+    }
+  };
+
+  const renderCardTable = (rows, selectable = false, returnMode = false) => {
+    const selection = returnMode ? returnIds : selectedIds;
+    const setSelection = returnMode ? setReturnIds : setSelectedIds;
+    const selectableStatus = returnMode ? 'sold' : 'available';
+    const visibleIds = rows.filter((card) => card.status === selectableStatus).map((card) => card.id);
+    const showActions = selectable && !returnMode;
+    return (
+    <div className="table-scroll">
+      <table className="data-table">
+        <thead>
+          <tr>
+            {selectable && (
+              <th className="checkbox-column">
+                <input
+                  type="checkbox"
+                  aria-label={returnMode ? t.selectAllSold : t.selectAllAvailable}
+                  checked={visibleIds.length > 0 && visibleIds.every((id) => selection.includes(id))}
+                  disabled={returnMode && (loading || savingBulkReturn)}
+                  onChange={() => toggleCardIds(visibleIds, setSelection)}
+                />
+              </th>
+            )}
+            <th>{t.cardId}</th><th>{t.serialNumber}</th><th>{t.pin}</th>
+            <th>{t.category}</th><th>{t.batch}</th><th>{t.source}</th><th>{t.status}</th><th>{t.printId}</th>
+            {showActions && <th>{t.action}</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((card) => (
+            <tr key={card.id}>
+              {selectable && (
+                <td className="checkbox-column">
+                  <input
+                    type="checkbox"
+                    aria-label={t.selectCard(card.cardId)}
+                    checked={selection.includes(card.id)}
+                    disabled={card.status !== selectableStatus || (returnMode && (loading || savingBulkReturn))}
+                    onChange={() => toggleCardIds([card.id], setSelection)}
+                  />
+                </td>
+              )}
+              <td><span className="card-id">{card.cardId}</span></td>
+              <td className="code-cell">{card.serial}</td>
+              <td className="code-cell">{card.pin}</td>
+              <td><span className="category-chip">{card.category}</span></td>
+              <td>{card.batch || '—'}</td>
+              <td>{card.source || '—'}</td>
+              <td><span className={`status-pill ${card.status}`}>{t[card.status]}</span></td>
+              <td className="code-cell">{card.printId || '—'}</td>
+              {showActions && <td>{card.status === 'sold' && (
+                <button className="button button-outline button-small" onClick={() => setReturningCard(card)}>{t.returnToInventory}</button>
+              )}</td>}
+            </tr>
+          ))}
+          {!rows.length && (
+            <tr><td className="empty-cell" colSpan={8 + Number(selectable) + Number(showActions)}>{t.noMatchingCards}</td></tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+    );
+  };
+
+  const changeCardOffset = (value) => {
+    if (isBulkReturn) setReturnFilters((current) => ({ ...current, offset: value }));
+    else setOffset(value);
+  };
+
+  const renderPagination = () => (
+    <nav className="pagination" aria-label={t.inventoryPagination}>
+      <span>{t.pageRange(totalCards ? cardOffset + 1 : 0, Math.min(cardOffset + cardPageSize, totalCards), totalCards)}</span>
+      <div>
+        <label>{t.rowsPerPage}
+          <select aria-label={t.rowsPerPage} value={cardPageSize} disabled={loading || savingBulkReturn} onChange={(event) => {
+            if (isBulkReturn) setReturnFilters((current) => ({ ...current, pageSize: Number(event.target.value), offset: 0 }));
+            else { setPageSize(Number(event.target.value)); setOffset(0); }
+          }}>
+            {[25, 50, 100].map((size) => <option key={size} value={size}>{size}</option>)}
+          </select>
+        </label>
+        <button className="icon-button" disabled={loading || savingBulkReturn || cardOffset === 0} onClick={() => changeCardOffset(Math.max(0, cardOffset - cardPageSize))} aria-label={t.previousPage}>{direction === 'rtl' ? <FiChevronRight /> : <FiChevronLeft />}</button>
+        <label>{t.page}
+          <select aria-label={t.page} value={Math.floor(cardOffset / cardPageSize)} disabled={loading || savingBulkReturn || !totalCards} onChange={(event) => changeCardOffset(Number(event.target.value) * cardPageSize)}>
+            {Array.from({ length: Math.max(1, Math.ceil(totalCards / cardPageSize)) }, (_, index) => (
+              <option key={index} value={index}>{t.pageNumber(index + 1, Math.max(1, Math.ceil(totalCards / cardPageSize)))}</option>
+            ))}
+          </select>
+        </label>
+        <button className="icon-button" disabled={loading || savingBulkReturn || cardOffset + cardPageSize >= totalCards} onClick={() => changeCardOffset(cardOffset + cardPageSize)} aria-label={t.nextPage}>{direction === 'rtl' ? <FiChevronLeft /> : <FiChevronRight />}</button>
+      </div>
+    </nav>
+  );
+
+  const renderDashboard = () => (
+    <>
+      <section className="welcome-panel">
+        <div>
+          <p className="eyebrow">{t.welcomeEyebrow}</p>
+          <h2>{t.welcomeTitle}</h2>
+          <p>{t.welcomeDescription}</p>
+        </div>
+      </section>
+      <section className="stats-grid">
+        <StatCard label={t.totalCards} value={dashboard.total} icon={<FiArchive />} tone="purple" />
+        <StatCard label={t.availableCards} value={dashboard.available} icon={<FiCheck />} tone="green" />
+        <StatCard label={t.soldCards} value={dashboard.sold} icon={<FiShoppingBag />} tone="orange" />
+        <StatCard label={t.salesToday} value={dashboard.soldToday} icon={<FiBarChart2 />} tone="blue" />
+      </section>
+      <section className="content-grid dashboard-grid">
+        <div className="panel">
+          <SectionHeading title={t.inventorySummary} subtitle={t.categoryDistribution} />
+          <div className="table-scroll">
+            <table className="data-table compact">
+              <thead><tr><th>{t.category}</th><th>{t.available}</th><th>{t.sold}</th><th>{t.total}</th></tr></thead>
+              <tbody>
+                {dashboard.categories.map((row) => (
+                  <tr key={row.category}>
+                    <td><span className="category-chip">{row.category}</span></td>
+                    <td>{row.available}</td><td>{row.sold}</td><td className="strong">{row.available + row.sold}</td>
+                  </tr>
+                ))}
+                {!dashboard.categories.length && <tr><td colSpan="4" className="empty-cell">{t.importToSee}</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div className="panel">
+          <SectionHeading title={t.latestSales} subtitle={t.recentSaleFiles} />
+          <div className="recent-sales">
+            {sales.slice(0, 5).map((sale) => (
+              <button className="recent-sale" key={sale.id} onClick={() => { setActivePage('sales'); openSaleDetails(sale.id); }}>
+                <span className="recent-sale-icon"><FiFileText /></span>
+                <span className="recent-sale-copy"><strong>{sale.company}</strong><small>{sale.fileNumber} · {sale.saleDate}</small></span>
+                <span className="recent-count">{sale.count}</span>
+              </button>
+            ))}
+            {!sales.length && <p className="empty-message">{t.noSalesYet}</p>}
+          </div>
+        </div>
+      </section>
+    </>
+  );
+
+  const renderInventory = () => (
+    <>
+      <PageIntro title={t.inventoryTitle} description={t.inventoryDescription} eyebrow={t.pageEyebrow} />
+      <section className="panel inventory-panel">
+        <div className="filter-row">
+          <label className="search-field inventory-search">
+            <FiSearch />
+            <input value={search} onChange={(event) => { setSearch(event.target.value); setOffset(0); }} placeholder={t.searchCard} />
+          </label>
+          <select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setOffset(0); }} aria-label={t.status}>
+            <option value="">{t.allStatuses}</option><option value="available">{t.available}</option><option value="sold">{t.sold}</option>
+          </select>
+          <select value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setOffset(0); }} aria-label={t.category}>
+            <option value="">{t.allCategories}</option>
+            {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{item.category}</option>)}
+          </select>
+        </div>
+        {selectedIds.length > 0 && (
+          <div className="selection-bar">
+            <strong>{t.selectedCards(selectedIds.length)}</strong>
+            <button className="button button-primary" onClick={() => setSaleDialogOpen(true)}><FiShoppingBag /> {t.recordSale}</button>
+            <button className="button button-outline" onClick={() => exportSelectedCards('csv')}><FiDownload /> {t.exportCsv}</button>
+            <button className="button button-outline" onClick={() => exportSelectedCards('txt')}><FiFileText /> {t.exportTxt}</button>
+            <button className="button button-outline" onClick={() => exportSelectedCards('pdf')}><FiPrinter /> {t.exportPdf}</button>
+            <button className="text-button" onClick={() => setSelectedIds([])}>{t.clearSelection}</button>
+          </div>
+        )}
+        {selectedIds.length === 0 && (
+          <div className="list-toolbar">
+            <span>{t.searchResults(totalCards)}</span>
+            <button className="button button-outline button-small" onClick={() => window.print()}><FiPrinter /> {t.printList}</button>
+          </div>
+        )}
+        {renderPagination()}
+        {renderCardTable(cards, true)}
+        {renderPagination()}
+      </section>
+    </>
+  );
+
+  const updateReturnRangeForm = (changes) => {
+    setReturnRangeForm((current) => ({ ...current, ...changes }));
+    setRangeMatches(null);
+    setReturnFilters((current) => ({ ...current, range: null, offset: 0 }));
+  };
+
+  const previewReturnRange = (event) => {
+    event.preventDefault();
+    setNotice(null);
+    setRangeMatches(null);
+    setReturnFilters((current) => ({
+      ...current, query: '', category: '', offset: 0,
+      range: { ...returnRangeForm, from: returnRangeForm.from.trim(), to: returnRangeForm.to.trim() },
+    }));
+  };
+
+  const renderBulkReturn = () => (
+    <>
+      <PageIntro title={t.bulkReturnTitle} description={t.bulkReturnDescription} eyebrow={t.pageEyebrow} />
+      <section className="panel inventory-panel">
+        <div className="form-grid">
+          <label>{t.returnMethod}
+            <select aria-label={t.returnMethod} disabled={savingBulkReturn} value={rangeReturnMode ? 'range' : 'selection'} onChange={(event) => {
+              setRangeReturnMode(event.target.value === 'range');
+              setRangeMatches(null);
+              setReturnFilters((current) => ({ ...current, range: null, query: '', category: '', offset: 0 }));
+            }}>
+              <option value="selection">{t.selectCardsManually}</option>
+              <option value="range">{t.returnByRange}</option>
+            </select>
+          </label>
+        </div>
+        {rangeReturnMode ? (
+          <form onSubmit={previewReturnRange}>
+            <fieldset className="form-grid bulk-sale-fields" disabled={savingBulkReturn}>
+              <label>{t.rangeIdentifier}
+                <select aria-label={t.rangeIdentifier} value={returnRangeForm.type} onChange={(event) => updateReturnRangeForm({ type: event.target.value, from: '', to: '' })}>
+                  <option value="serial">{t.serialNumber}</option><option value="cardId">{t.cardId}</option><option value="printId">{t.printId}</option>
+                </select>
+              </label>
+              <label>{t.rangeFrom}<input required dir="ltr" value={returnRangeForm.from} onChange={(event) => updateReturnRangeForm({ from: event.target.value })} /></label>
+              <label>{t.rangeTo}<input required dir="ltr" value={returnRangeForm.to} onChange={(event) => updateReturnRangeForm({ to: event.target.value })} /></label>
+            </fieldset>
+            <div className="import-footer">
+              <p>{t.returnRangeNote}</p>
+              <button type="submit" className="button button-outline" disabled={loading || savingBulkReturn || !returnRangeForm.from.trim() || !returnRangeForm.to.trim()}>{t.previewRange}</button>
+            </div>
+          </form>
+        ) : (
+        <>
+        <div className="filter-row">
+          <label className="search-field inventory-search">
+            <FiSearch />
+            <input disabled={savingBulkReturn} value={returnFilters.query} placeholder={t.searchCard}
+              onChange={(event) => setReturnFilters({ ...returnFilters, query: event.target.value, offset: 0 })} />
+          </label>
+          <select aria-label={t.category} disabled={savingBulkReturn} value={returnFilters.category}
+            onChange={(event) => setReturnFilters({ ...returnFilters, category: event.target.value, offset: 0 })}>
+            <option value="">{t.allCategories}</option>
+            {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{item.category}</option>)}
+          </select>
+        </div>
+        <div className="selection-bar">
+          <strong>{t.selectedCards(returnIds.length)}</strong>
+          <button className="button button-primary" disabled={loading || savingBulkReturn || !returnIds.length} onClick={() => { setPendingRangeReturn(null); setBulkReturnOpen(true); }}>
+            <FiRotateCcw /> {t.returnSelectedCards}
+          </button>
+          <button className="text-button" disabled={savingBulkReturn || !returnIds.length} onClick={() => setReturnIds([])}>{t.clearSelection}</button>
+        </div>
+        <p className="empty-message">{t.bulkReturnSelectionNote}</p>
+        </>
+        )}
+        {rangeReturnMode && cardReturnRange && rangeMatches !== null && (
+          <div className="selection-bar">
+            <strong>{t.rangeMatchCount(rangeMatches.length)}</strong>
+            <button className="button button-primary" disabled={loading || savingBulkReturn || !rangeMatches.length} onClick={() => {
+              setPendingRangeReturn({ range: cardReturnRange, matches: rangeMatches });
+              setBulkReturnOpen(true);
+            }}><FiRotateCcw /> {t.returnAllMatches}</button>
+          </div>
+        )}
+        {rangeReturnMode && (!cardReturnRange || rangeMatches === null) ? (
+          <p className="empty-message">{t.previewRangeFirst}</p>
+        ) : (
+        <>
+        {renderPagination()}
+        {renderCardTable(cards.filter((card) => card.status === 'sold'), !rangeReturnMode, true)}
+        {renderPagination()}
+        </>
+        )}
+      </section>
+    </>
+  );
+
+  const renderBulkSale = () => {
+    const available = dashboard.categories.find((item) => item.category === bulkSaleForm.category)?.available || 0;
+    const quantity = Number(bulkSaleForm.quantity);
+    return (
+      <>
+        <PageIntro title={t.bulkSaleTitle} description={t.bulkSaleDescription} eyebrow={t.pageEyebrow} />
+        <form className="panel" onSubmit={submitBulkSale}>
+          <fieldset className="form-grid bulk-sale-fields" disabled={savingBulkSale}>
+            <label>{t.category}
+              <select required value={bulkSaleForm.category} onChange={(event) => setBulkSaleForm({ ...bulkSaleForm, category: event.target.value })}>
+                <option value="">{t.chooseCategory}</option>
+                {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{item.category}</option>)}
+              </select>
+            </label>
+            <label>{t.quantity}
+              <input required type="number" min="1" step="1" max={available} value={bulkSaleForm.quantity} onChange={(event) => setBulkSaleForm({ ...bulkSaleForm, quantity: event.target.value })} />
+              <small>{t.bulkSaleAvailable(available)}</small>
+            </label>
+            <label>{t.recipientCompany}<input required value={bulkSaleForm.company} onChange={(event) => setBulkSaleForm({ ...bulkSaleForm, company: event.target.value })} placeholder={t.buyerPlaceholder} /></label>
+            <label>{t.saleSource}<input value={bulkSaleForm.source} onChange={(event) => setBulkSaleForm({ ...bulkSaleForm, source: event.target.value })} placeholder={t.optionalSourcePlaceholder} /></label>
+            <label>{t.saleDate}<input required type="date" value={bulkSaleForm.saleDate} onChange={(event) => setBulkSaleForm({ ...bulkSaleForm, saleDate: event.target.value })} /></label>
+            <label>{t.saleExportFormat}
+              <select aria-label={t.saleExportFormat} value={bulkSaleForm.exportFormat} onChange={(event) => setBulkSaleForm({ ...bulkSaleForm, exportFormat: event.target.value })}>
+                <option value="txt">TXT</option><option value="pdf">PDF</option>
+              </select>
+            </label>
+          </fieldset>
+          <div className="import-footer">
+            <p>{t.bulkSaleNote}</p>
+            <button type="submit" className="button button-primary" disabled={loading || savingBulkSale || !bulkSaleForm.category || !bulkSaleForm.company.trim() || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > available}>
+              {bulkSaleForm.exportFormat === 'pdf' ? <FiPrinter /> : <FiFileText />}{savingBulkSale ? t.savingSale : t.confirmSaleAndExport(bulkSaleForm.exportFormat.toUpperCase())}
+            </button>
+          </div>
+        </form>
+      </>
+    );
+  };
+
+  const renderImport = () => (
+    <>
+      <PageIntro title={t.importTitle} description={t.importDescription} eyebrow={t.pageEyebrow} />
+      <section className="panel import-panel">
+        <div className="import-file-groups">
+          {[
+            { kind: 'excel', title: t.excelFiles, formats: '.xls, .xlsx, .csv', accept: '.xls,.xlsx,.csv,text/csv' },
+            { kind: 'text', title: t.textFiles, formats: '.txt', accept: '.txt,text/plain' },
+          ].map(({ kind, title, formats, accept }) => {
+            const files = importRows.filter((row) => row.kind === kind);
+            return (
+              <div className="import-file-group" key={kind}>
+                <h3>{title}</h3>
+                <label className="drop-zone">
+                  <span className="drop-icon"><FiUploadCloud /></span>
+                  <strong>{title}</strong>
+                  <small>{formats}</small>
+                  <span className="button button-outline">
+                    {loadingImportFiles ? t.readingFiles : files.length ? t.selectedFiles(files.length) : t.browseFiles}
+                  </span>
+                  <input
+                    type="file"
+                    aria-label={title}
+                    accept={accept}
+                    multiple
+                    disabled={loadingImportFiles || uploadingImportId !== null}
+                    onChange={(event) => addImportFiles(event, kind)}
+                  />
+                </label>
+                {files.length > 0 && (
+                  <div className="import-file-list" aria-label={`${t.selectedFilesTitle}: ${title}`}>
+                    {files.map((row) => (
+                      <div className="import-file-item" key={row.id}>
+                        <FiFileText />
+                        <span>{row.file.name}{row.errorMessage && <small className="import-row-error">{row.errorMessage}</small>}</span>
+                        <button
+                          type="button"
+                          className="icon-button import-file-remove"
+                          aria-label={t.removeFile(row.file.name)}
+                          disabled={loadingImportFiles || uploadingImportId !== null}
+                          onClick={() => removeImportRow(row.id)}
+                        >
+                          <FiTrash2 />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <div className="form-grid">
+          <label>{t.supplierCompany}<select value={importMetadata.supplier} onChange={(event) => setImportMetadata({ ...importMetadata, supplier: event.target.value })}>
+              <option value="">{t.supplierSelectPlaceholder}</option>
+              <option value="Asiacell">Asiacell</option>
+          </select></label>
+        </div>
+        <div className="import-footer">
+          <p>{t.importNote}</p>
+        </div>
+      </section>
+      <section className="panel import-queue-panel">
+        <SectionHeading title={t.uploadQueueTitle} subtitle={t.uploadQueueDescription} />
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>{t.fileNames}</th>
+                <th>{t.category}</th>
+                <th>{t.batchNumber}</th>
+                <th>{t.quantity}</th>
+                <th>{t.action}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {importOrders.map((row) => (
+                <tr key={row.category}>
+                  <td><span className="strong">{row.files.join(', ')}</span></td>
+                  <td>{row.category}</td>
+                  <td>
+                    <span className="code-cell">{row.batchNumber || '—'}</span>
+                    {row.errorMessage && <small className="import-row-error">{row.errorMessage}</small>}
+                  </td>
+                  <td>{row.cards.length}</td>
+                  <td>
+                    {row.errorMessage ? (
+                      <button type="button" className="button button-outline button-small"
+                        disabled={loadingImportFiles || uploadingImportId !== null}
+                        onClick={() => retryImportBatch(row.category)}>{t.retry}</button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="button button-primary button-small"
+                        disabled={!row.batchNumber || loadingImportFiles || uploadingImportId !== null}
+                        onClick={() => uploadImportRow(row)}
+                      >
+                        <FiUploadCloud />
+                        {uploadingImportId === row.category ? t.importing : t.upload}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {!importOrders.length && (
+                <tr><td colSpan="5" className="empty-cell">{t.noImportFiles}</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section className="info-panel"><FiCommand /><span><strong>{t.localDatabase}</strong> {t.localDatabaseNote}</span></section>
+    </>
+  );
+
+  const renderSales = () => (
+    <>
+      <PageIntro title={t.salesTitle} description={t.salesDescription} eyebrow={t.pageEyebrow} />
+      <section className="panel">
+        <div className="filter-row sales-filters">
+          <label className="search-field inventory-search"><FiSearch /><input value={salesSearch} onChange={(event) => setSalesSearch(event.target.value)} placeholder={t.salesSearch} /></label>
+          <label className="date-filter">{t.from}<input type="date" value={fromDate} onChange={(event) => setSaleDateFilter(setFromDate, event.target.value)} /></label>
+          <label className="date-filter">{t.to}<input type="date" value={toDate} onChange={(event) => setSaleDateFilter(setToDate, event.target.value)} /></label>
+        </div>
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead><tr><th>{t.saleFilePrintId}</th><th>{t.company}</th><th>{t.source}</th><th>{t.date}</th><th>{t.cardCount}</th><th>{t.saleExportFormat}</th><th>{t.action}</th></tr></thead>
+            <tbody>
+              {sales.map((sale) => (
+                <tr key={sale.id} className={selectedSale === sale.id ? 'selected-row' : ''}>
+                  <td className="code-cell">{sale.fileNumber}</td><td className="strong">{sale.company}</td><td>{sale.source || '—'}</td>
+                  <td>{sale.saleDate}</td><td>{sale.count}</td>
+                  <td>{sale.exportFormat?.toUpperCase() || '—'}</td>
+                  <td><button className="button button-small button-outline" onClick={() => openSaleDetails(sale.id)}>{t.retrievePrint}</button></td>
+                </tr>
+              ))}
+              {!sales.length && <tr><td colSpan="7" className="empty-cell">{t.noSalesInRange}</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {selectedSaleRecord && (
+        <section className="panel sale-detail-panel">
+          <div className="detail-heading">
+            <div><p className="eyebrow">{t.retrievedSaleFile}</p><h3>{selectedSaleRecord.company} <span>{selectedSaleRecord.fileNumber}</span></h3></div>
+            <button className="icon-button" onClick={() => setSelectedSale(null)} aria-label={t.close}><FiX /></button>
+          </div>
+          <p className="detail-meta">{t.source}: {selectedSaleRecord.source || '—'} <span>·</span> {t.date}: {selectedSaleRecord.saleDate} <span>·</span> {t.cards}: {saleCards.length}</p>
+          <div className="export-actions">
+            {['txt', 'csv', 'xlsx', 'pdf'].map((format) => (
+              <button className="button button-outline" key={format} onClick={() => saveCardsFile(format, saleCards, selectedSaleRecord)}>
+                {format === 'pdf' ? <FiPrinter /> : <FiDownload />} {t.export} {format.toUpperCase()}
+              </button>
+            ))}
+            <button className="button button-outline" onClick={() => window.print()}><FiPrinter /> {t.printList}</button>
+          </div>
+          {renderCardTable(saleCards)}
+        </section>
+      )}
+    </>
+  );
+
+  const renderReports = () => {
+    const salesCount = sales.reduce((sum, sale) => sum + sale.count, 0);
+    return (
+      <>
+        <PageIntro title={t.reportsTitle} description={t.reportsDescription} eyebrow={t.pageEyebrow} />
+        <section className="panel">
+          <div className="filter-row report-filters">
+            <label className="date-filter">{t.fromDate}<input type="date" value={fromDate} onChange={(event) => setSaleDateFilter(setFromDate, event.target.value)} /></label>
+            <label className="date-filter">{t.toDate}<input type="date" value={toDate} onChange={(event) => setSaleDateFilter(setToDate, event.target.value)} /></label>
+            <button className="button button-outline" onClick={() => { setFromDate(''); setToDate(''); }}>{t.allPeriods}</button>
+          </div>
+          <div className="report-summary">
+            <div><small>{t.saleFileCount}</small><strong>{sales.length}</strong></div>
+            <div><small>{t.totalCardsSold}</small><strong>{salesCount}</strong></div>
+            <div><small>{t.companyCount}</small><strong>{reportByCompany.length}</strong></div>
+          </div>
+          <SectionHeading title={t.salesByCompany} subtitle={t.salesByCompanySubtitle} />
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead><tr><th>{t.company}</th><th>{t.saleFileCountColumn}</th><th>{t.soldCardsColumn}</th></tr></thead>
+              <tbody>
+                {reportByCompany.map((row) => <tr key={row.company}><td className="strong">{row.company}</td><td>{row.transactions}</td><td>{row.cards}</td></tr>)}
+                {!reportByCompany.length && <tr><td colSpan="3" className="empty-cell">{t.noSalesInPeriod}</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section className="panel report-history">
+          <SectionHeading title={t.salesHistory} subtitle={t.selectFileToRetrieve} />
+          <div className="table-scroll">
+            <table className="data-table compact">
+              <thead><tr><th>{t.saleFilePrintId}</th><th>{t.company}</th><th>{t.source}</th><th>{t.date}</th><th>{t.cardCount}</th><th>{t.action}</th></tr></thead>
+              <tbody>
+                {sales.map((sale) => <tr key={sale.id}><td className="code-cell">{sale.fileNumber}</td><td>{sale.company}</td><td>{sale.source || '—'}</td><td>{sale.saleDate}</td><td>{sale.count}</td><td><button className="text-button" onClick={() => { setActivePage('sales'); openSaleDetails(sale.id); }}>{t.openFile}</button></td></tr>)}
+                {!sales.length && <tr><td colSpan="6" className="empty-cell">{t.noDataToDisplay}</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </>
+    );
+  };
+
+  if (!window.cardApp) {
+    return (
+      <main className="desktop-required" lang={language} dir={direction}>
+        <div className="desktop-required-card">
+          <FiCommand />
+          <div className="language-control">
+            <button className="button button-outline" onClick={toggleLanguage} aria-label={t.switchLanguageLabel}>{t.switchLanguage}</button>
+          </div>
+          <h1>CardFlow</h1>
+          <p>{t.desktopDescription}</p>
+          <code>{t.startCommand}</code>
+        </div>
+      </main>
+    );
   }
 
   return (
-    <main className="app-container" dir="rtl">
-      <div className="app-wrapper">
-        <div className="app-header">
-          <h1 className="app-title">معالج ملفات البطاقات</h1>
-          <p className="app-subtitle">ارفع ملفات Excel أو TXT وأدرها بسهولة</p>
+    <main className="app-shell" lang={language} dir={direction}>
+      <aside className="sidebar">
+        <div className="brand-lockup">
+          <span className="brand-mark"><img src="./app-icon.png" alt="" /></span>
+          <span><strong>CardFlow</strong><small>{t.appSubtitle}</small></span>
         </div>
+        <nav className="main-nav">
+          {navigation.map(({ id, icon: Icon }) => (
+            <button key={id} className={`nav-link ${activePage === id ? 'active' : ''}`} onClick={() => setActivePage(id)}>
+              <Icon /><span>{t[`nav${id[0].toUpperCase()}${id.slice(1)}`]}</span>{activePage === id && <i />}
+            </button>
+          ))}
+        </nav>
+      </aside>
 
-        <Row className="justify-content-center">
-          <Col md={12} lg={10} xl={9}>
-            <Card className="upload-card">
-              <ListGroup variant='flush'>
-                <ListGroup.Item>
-                  <div className="file-upload-label">
-                    📁 رفع ملفات Excel
-                  </div>
+      <section className="main-area">
+        <header className="topbar">
+          <div className="topbar-actions">
+            <label className="search-field global-search"><FiSearch /><input value={cardQuery} disabled={savingBulkReturn || (isBulkReturn && rangeReturnMode)} onChange={(event) => {
+              if (isBulkReturn) setReturnFilters({ ...returnFilters, query: event.target.value, offset: 0 });
+              else { setSearch(event.target.value); setOffset(0); }
+            }} placeholder={t.headerSearch} /></label>
+            <button className="language-toggle" onClick={toggleLanguage} aria-label={t.switchLanguageLabel}>{t.switchLanguage}</button>
+          </div>
+        </header>
 
-                  <Row style={{ marginBottom: '20px' }}>
-                    <Col sm={12} md={8} lg={6}>
-                      <FileUploader
-                        onSelectFile={onFileChange}
-                        onDeleteFile={onDeleteFileHandler}
-                        files={files}
-                        accept='.xls,.csv,.xlsx'
-                      />
-                    </Col>
-                  </Row>
+        <div className={`page-content${activePage === 'inventory' || isBulkReturn ? ' inventory-page' : ''}`}>
+          {notice && <div className={`notice ${notice.type}`} role="status"><span>{notice.text}</span><button onClick={() => setNotice(null)} aria-label={t.closeNotice}><FiX /></button></div>}
+          {loading && <div className="loading-bar" aria-label={t.loading} />}
+          {activePage === 'home' && renderDashboard()}
+          {activePage === 'inventory' && renderInventory()}
+          {activePage === 'bulkSale' && renderBulkSale()}
+          {isBulkReturn && renderBulkReturn()}
+          {activePage === 'import' && renderImport()}
+          {activePage === 'sales' && renderSales()}
+          {activePage === 'reports' && renderReports()}
+        </div>
+        <footer className="app-footer">
+          <span dir="ltr">&copy; {new Date().getFullYear()} Samer Alsudani</span>
+          <span>{t.allRightsReserved}</span>
+        </footer>
+      </section>
 
-                  {formUploadedDocumentsObject && (
-                    <Table bordered hover responsive className='table-sm data-table'>
-                      <thead>
-                        <tr>
-                          <th>#</th>
-                          <th>الفئة</th>
-                          <th>الدفعة</th>
-                          <th>الكمية</th>
-                          <th>الإجراء</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {formUploadedDocumentsObject &&
-                          finalFormUploadedDocumentsArrayOfArrays?.map(
-                            (array, index) => (
-                              <tr key={index}>
-                                <td>{index + 1}</td>
-                                <td><strong>{array[0]?.category}</strong></td>
-                                <td>{array[0]?.batch}</td>
-                                <td><strong>{array?.length - 1}</strong></td>
-                                <td>
-                                  <Button
-                                    type='submit'
-                                    variant='primary'
-                                    className="export-btn"
-                                    disabled={disabledButtons[index]}
-                                    onClick={() =>
-                                      exportFile(
-                                        array.slice(1),
-                                        array[0]?.category,
-                                        array?.length - 1,
-                                        array[0]?.expirationDate,
-                                        index
-                                      )
-                                    }
-                                  >
-                                    {disabledButtons[index] ? '✓ تم التصدير' : '📥 تصدير'}
-                                  </Button>
-                                </td>
-                              </tr>
-                            )
-                          )}
-                      </tbody>
-                    </Table>
-                  )}
-                </ListGroup.Item>
-              </ListGroup>
-            </Card>
-          </Col>
-        </Row>
-        <Row className="justify-content-center txt-uploader-row">
-          <Col md={12} lg={10} xl={9}>
-            <Card className="upload-card">
-              <ListGroup variant='flush'>
-                <ListGroup.Item>
-                  <div className="file-upload-label">
-                    📄 رفع ملفات نصية TXT
-                  </div>
-
-                  <Row style={{ marginBottom: '20px' }}>
-                    <Col sm={12} md={8} lg={6}>
-                      <FileUploader
-                        onSelectFile={onTxtFileChange}
-                        onDeleteFile={onDeleteTxtFileHandler}
-                        files={txtFiles}
-                        accept='.txt,text/plain'
-                      />
-                    </Col>
-                  </Row>
-
-                  {txtUploadedDocumentsObject && (
-                    <Table bordered hover responsive className='table-sm data-table'>
-                      <thead>
-                        <tr>
-                          <th>#</th>
-                          <th>الفئة</th>
-                          <th>الدفعة</th>
-                          <th>الكمية</th>
-                          <th>الإجراء</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {finalTxtDocumentsArrayOfArrays?.map(
-                          (array, index) => (
-                            <tr key={index}>
-                              <td>{index + 1}</td>
-                              <td><strong>{array[0]?.category}</strong></td>
-                              <td>{array[0]?.batch}</td>
-                              <td><strong>{array?.length - 1}</strong></td>
-                              <td>
-                                <Button
-                                  type='submit'
-                                  variant='primary'
-                                  className="export-btn"
-                                  disabled={txtDisabledButtons[index]}
-                                  onClick={() =>
-                                    exportTxtFile(
-                                      array.slice(1),
-                                      array[0]?.category,
-                                      array?.length - 1,
-                                      array[0]?.expirationDate,
-                                      index
-                                    )
-                                  }
-                                >
-                                  {txtDisabledButtons[index] ? '✓ تم التصدير' : '📥 تصدير'}
-                                </Button>
-                              </td>
-                            </tr>
-                          )
-                        )}
-                      </tbody>
-                    </Table>
-                  )}
-                </ListGroup.Item>
-              </ListGroup>
-            </Card>
-          </Col>
-        </Row>
-        <Row className="justify-content-center converter-row">
-          <Col md={12} lg={10} xl={9}>
-            <Card className="upload-card">
-              <ListGroup variant='flush'>
-                <ListGroup.Item>
-                  <div className="file-upload-label">
-                    🔄 تحويل ملف TXT إلى Excel
-                  </div>
-                  <Row className="converter-controls">
-                    <Col sm={12}>
-                      <FileUploader
-                        onSelectFile={onTxtConversionFileChange}
-                        onDeleteFile={onDeleteTxtConversionFileHandler}
-                        files={txtConversionFiles}
-                        accept='.txt,text/plain'
-                        multiple={false}
-                      />
-                    </Col>
-                    <Col sm={12}>
-                      <Button
-                        type='button'
-                        variant='primary'
-                        className="export-btn converter-button"
-                        disabled={!txtConversionFiles?.length || isConvertingTxt}
-                        onClick={convertTxtToExcel}
-                      >
-                        {isConvertingTxt ? (
-                          <>
-                            <Spinner animation="border" size="sm" aria-hidden="true" />
-                            <span>جارٍ تحويل الملف...</span>
-                          </>
-                        ) : (
-                          <>
-                            <span aria-hidden="true">📊</span>
-                            <span>تحويل TXT إلى Excel</span>
-                          </>
-                        )}
-                      </Button>
-                    </Col>
-                  </Row>
-                  {txtConversionError && (
-                    <div className="converter-error" role="alert">
-                      {txtConversionError}
-                    </div>
-                  )}
-                </ListGroup.Item>
-              </ListGroup>
-            </Card>
-          </Col>
-        </Row>
-        <div className="app-credit">By Eng Samer</div>
-      </div>
+      {bulkReturnOpen && (
+        <div className="modal-backdrop" role="presentation">
+          <form className="sale-modal" role="dialog" aria-modal="true" aria-labelledby="bulk-return-title" onSubmit={confirmBulkReturn}>
+            <h2 id="bulk-return-title">{t.bulkReturnTitle}</h2>
+            <p>{pendingRangeReturn
+              ? t.rangeReturnConfirmation(pendingRangeReturn.matches.length, pendingRangeReturn.range.from, pendingRangeReturn.range.to)
+              : t.bulkReturnConfirmation(returnIds.length)}</p>
+            <div className="modal-actions">
+              <button autoFocus type="button" className="button button-outline" disabled={savingBulkReturn} onClick={() => setBulkReturnOpen(false)}>{t.cancel}</button>
+              <button type="submit" className="button button-primary" disabled={savingBulkReturn}>{savingBulkReturn ? t.savingSale : t.confirmReturn}</button>
+            </div>
+          </form>
+        </div>
+      )}
+      {returningCard && (
+        <div className="modal-backdrop" role="presentation">
+          <form className="sale-modal" role="dialog" aria-modal="true" aria-labelledby="return-card-title" onSubmit={confirmCardReturn}>
+            <h2 id="return-card-title">{t.returnToInventory}</h2>
+            <p>{t.returnCardConfirmation(returningCard.cardId)}</p>
+            <div className="modal-actions">
+              <button autoFocus type="button" className="button button-outline" disabled={savingReturn} onClick={() => setReturningCard(null)}>{t.cancel}</button>
+              <button type="submit" className="button button-primary" disabled={savingReturn}>{savingReturn ? t.savingSale : t.confirmReturn}</button>
+            </div>
+          </form>
+        </div>
+      )}
+      {saleDialogOpen && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeSaleDialog(); }}>
+          <form className="sale-modal" onSubmit={submitSale} dir={direction}>
+              <button type="button" className="modal-close icon-button" onClick={closeSaleDialog} aria-label={t.closeSaleDialog}><FiX /></button>
+            <span className="modal-icon"><FiShoppingBag /></span>
+              <h2>{pendingSaleExport ? t.recordSaleAndExport(pendingSaleExport.format.toUpperCase()) : t.recordCardSale}</h2>
+              <p>{pendingSaleExport ? t.saleExportConfirmation(pendingSaleExport.cards.length, pendingSaleExport.format.toUpperCase()) : t.saleConfirmation(selectedIds.length)}</p>
+            <label>{t.recipientCompany}<input autoFocus required value={saleForm.company} onChange={(event) => setSaleForm({ ...saleForm, company: event.target.value })} placeholder={t.buyerPlaceholder} /></label>
+            <label>{t.saleSource}<input value={saleForm.source} onChange={(event) => setSaleForm({ ...saleForm, source: event.target.value })} placeholder={t.optionalSourcePlaceholder} /></label>
+            <label>{t.saleDate}<input type="date" required value={saleForm.saleDate} onChange={(event) => setSaleForm({ ...saleForm, saleDate: event.target.value })} /></label>
+            <div className="modal-actions"><button type="button" className="button button-outline" onClick={closeSaleDialog}>{t.cancel}</button><button type="submit" className="button button-primary" disabled={savingSale}>{savingSale ? t.savingSale : pendingSaleExport ? t.confirmSaleAndExport(pendingSaleExport.format.toUpperCase()) : t.confirmSale}</button></div>
+          </form>
+        </div>
+      )}
     </main>
   );
 }
+
+function StatCard({ label, value, icon, tone }) {
+  return <article className="stat-card"><span className={`stat-icon ${tone}`}>{icon}</span><div><span className="stat-label">{label}</span><strong>{Number(value).toLocaleString('en-US')}</strong></div><span className="stat-decoration" /></article>;
+}
+
+function SectionHeading({ title, subtitle }) {
+  return <div className="section-heading"><div><h3>{title}</h3><p>{subtitle}</p></div><span className="section-heading-mark" /></div>;
+}
+
+function PageIntro({ title, description, eyebrow }) {
+  return <div className="page-intro"><div><p className="eyebrow">{eyebrow}</p><h2>{title}</h2><p>{description}</p></div><div className="intro-date">{today()}</div></div>;
+}
+
+export default App;

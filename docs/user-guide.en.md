@@ -1,0 +1,116 @@
+# CardFlow Desktop User Guide
+
+This guide covers launching the app and working with inventory, sales, exports, and reports. The interface starts in Arabic. Use the language button at the top of the window to switch between Arabic and English; refreshing or restarting returns it to Arabic.
+
+## 1. Launch the app
+
+### From the project
+
+Install Node.js and npm, then run these commands from the project directory:
+
+```bash
+npm install
+npm run dev
+```
+
+This starts the Vite renderer and opens the Electron desktop window. Installing dependencies requires an internet connection the first time; after installation, the app runs locally and offline.
+
+### Launch an installed desktop build
+
+After installing the package for your operating system, open the app from Applications on macOS or the Start menu on Windows. The packaged app does not require npm commands.
+
+To build packages from the project:
+
+- Windows (64-bit NSIS installer): `npm run dist:win`
+- Current operating system (macOS, Windows, or Linux): `npm run dist`
+
+Build outputs are written to `release`.
+
+> `npm run web:dev` opens only the browser renderer. Card management requires Electron and the local SQLite database; use `npm run dev` for normal operation.
+
+## 2. Home dashboard
+
+The dashboard shows total, available, and sold cards; sales for today; inventory totals by category; and recent sale files. Use the language button at the top of the window to switch between Arabic and English. Use the sidebar to move between Inventory, Import, Sales, and Reports.
+
+## 3. Import cards
+
+1. Open **Import Cards**.
+2. Use **Choose Excel and CSV files** for `.xls`, `.xlsx`, or `.csv` files, and **Choose TXT files** for `.txt` files. You can select multiple files in each section.
+3. The app groups cards of the same category across all selected files into one queue row. Each row shows its source files, category, quantity, and automatically generated batch number in `YYYYMMDD-001` format.
+4. Select the supplier company from the dropdown (currently Asiacell), then choose **Upload** for each category you want to import. Each category is a separate order with its own batch number. Removing a file removes its remaining cards from the queue.
+5. Review the result message for each upload. Files that cannot be parsed or do not contain valid cards show an error in the selected-files list. If batch generation fails, use **Retry** on the affected order.
+
+The importer extracts serial number, PIN, category, and expiration date from supported card-file formats. Serial numbers must contain 10 or 11 digits, PINs 13–18 digits, and a category must be present. Duplicate serial numbers and invalid rows are skipped. Each upload reports inserted, duplicate, and invalid counts.
+
+Every inserted card receives a generated Card ID, such as `CARD-00000001`. Importing does not delete existing data.
+
+## 4. Browse and search inventory
+
+Open **Inventory & Search**. Search by Card ID, serial number, PIN, or Print ID; partial values are accepted. Filter the results by status (available/sold) and category.
+
+The table displays 25 cards per page by default. Pagination controls above and below the table let you choose 25, 50, or 100 cards per page, move to the previous/next page, or jump directly to a page. The bottom pagination stays visible while scrolling the inventory. Changing search, filters, or page size returns to the first page. Only available cards can be selected. Selections remain in place when moving between pages. **Record sale & export TXT** and **Record sale & export PDF** ask for the recipient and sale date, record the cards as sold, then open a save dialog for the chosen format. If you cancel the save dialog or saving fails, the sale remains recorded. **Export CSV** exports a spreadsheet-friendly file without changing card status.
+
+## 5. Record a sale
+
+1. In Inventory, select the available cards to sell.
+2. Select **Record Sale**.
+3. Enter the recipient company (required), source (optional), and sale date. The date defaults to today.
+4. Verify the selected-card count and choose **Confirm Sale**.
+
+Selected cards change to **Sold**, and the app creates a sale record with a file/print number such as `P-20261130-00001`.
+
+### Sell a quantity without selecting cards
+
+Open **Bulk Sale**. Choose a category, enter the quantity (for example, 100), recipient company, optional source, and sale date. Select **TXT** or **PDF** under **Sale export format**. The form shows the available count for that category. Choose **Confirm sale & save TXT/PDF**.
+
+The app selects exactly that many of the oldest available cards (import time, then Card ID), records one sale with its chosen export format, and opens the file save dialog. TXT contains only three comma-separated columns, in this order: **Pin, Serial, Company**, with a header. If stock has changed and there are not enough available cards, nothing is sold. Canceling or failing to save the file leaves the sale recorded; retrieve it from **Sales & Printing** to export again without creating another sale. The sales table shows the original TXT/PDF format; older sales without a recorded format show a dash. To print, open the saved PDF or retrieve the sale and use **Print List**.
+
+### Return a sold card
+
+In **Inventory & Search**, filter by **Sold**, find the card, and choose **Return to inventory**. Confirm to make it available again. Cancel leaves it unchanged. Only return a card if the buyer no longer has a usable copy.
+
+The original sale retains the card and shows it as **Returned**, even if it is sold again later. Historical sale counts remain the original quantities; dashboard available/sold totals reflect current inventory. A return does not revoke previously exported files.
+
+### Return multiple cards
+
+Open **Bulk Return**. This tab lists only sold cards. Search by Card ID, serial, PIN, or print number, or filter by category. Select individual cards or use the header checkbox to select the current page. Selection is independent of sale selections and remains across pages and searches.
+
+Choose **Return selected cards**, review the selected count and usable-copy warning, then confirm. Cancel leaves all cards unchanged. All selected cards are returned together; if any card is missing or no longer sold, none are returned. Sale records and original quantities remain intact.
+
+For range-based returns, change **Card selection method** to **Return by identifier range**. Choose **Serial Number**, **Card ID**, or **Print ID**, enter **From** and **To**, then choose **Preview range**. Either endpoint order is accepted, including highest first as listed in the table; both endpoints are included. Preview rows keep their existing newest-Card-ID-first order. Serial numbers and Card IDs are compared numerically; Print IDs are ordered by date, then sequence. Use the same value in both fields to match one identifier.
+
+Review the total and paginated preview, then choose **Return all matching cards**. Confirmation returns every match across all pages, not only the visible page. Print ID ranges match only each card's current sale, excluding cards already returned or resold outside that range. If matching cards or their sales change after the preview, no cards are returned; preview again. Editing the identifier type or either endpoint also requires a fresh preview.
+
+## 6. Retrieve and export a sale file
+
+1. Open **Sales & Printing**.
+2. Search by company, source, or file number; optionally set a start and end date.
+3. Select **Retrieve / Print** on a sale row to display its cards.
+4. Choose TXT, CSV, Excel, or PDF. A system dialog lets you choose where to save the export.
+
+Export filenames use available details such as company, source, file number, and date. TXT exports contain only **Pin, Serial, Company**, one row per card, including when re-exporting a sale. CSV and Excel retain the full card details, including Card ID, category, source, file number, sale date, and batch. PDFs show cards in a print-friendly layout. Use **Print List** to send the displayed list to the system printer.
+
+## 7. Reports and date comparisons
+
+Open **Reports** and set a start and end date, or choose **All Periods**. The report shows the number of sale files, cards sold, and companies, plus card and file totals by company. Open a sale from the history to retrieve and export its cards.
+
+## 8. Database and backups
+
+Data is stored in `cards.sqlite` under the application’s user-data directory:
+
+- macOS: `~/Library/Application Support/Card Inventory`
+- Windows: `%APPDATA%\Card Inventory`
+- Linux: `~/.config/Card Inventory`
+
+There is currently no in-app backup tool. To back up data, close the app first, then copy the entire application data directory to a safe location. Do not copy the database while the app is running.
+
+## 9. Current search limitations
+
+Search supports serial number, PIN, Card ID, and Print ID. Identifier ranges are available in Bulk Return. Direct batch-number lookup and range search in general Inventory are not currently available.
+
+## 10. Troubleshooting
+
+- **No data appears in the browser:** Launch with `npm run dev` instead of `npm run web:dev`.
+- **Some rows were not imported:** Make sure the file contains a supported card format and valid serial number, PIN, and category.
+- **Duplicate cards were skipped:** The app does not add a serial number already in the database; check the duplicate count in the import result.
+- **An export was not saved:** Choose a destination in the system dialog. Cancelling the dialog cancels the export.

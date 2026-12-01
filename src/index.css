@@ -1,6 +1,13 @@
-@import url("https://fonts.googleapis.com/css2?family=Poppins:wght@100;200;300;400;500;600;700;800;900&display=swap");
+html {
+  min-width: 360px;
+  min-height: 100%;
+}
 
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+#root {
+  min-height: 100vh;
+}
 
+::selection {
+  color: #fff;
+  background: #7c66d3;
+}

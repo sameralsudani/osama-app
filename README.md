@@ -1,137 +1,75 @@
-<div align="center">
+# CardFlow Desktop
 
-![Banner](https://capsule-render.vercel.app/api?type=waving&color=gradient&height=200&section=header&text=Portfolio%20Website%20V2&fontSize=80&animation=fadeIn&fontAlignY=35)
+تطبيق سطح مكتب لإدارة مخزون البطاقات ومبيعاتها. يعمل محليًا باستخدام Electron وReact وVite، ويحفظ البيانات في قاعدة SQLite على الجهاز دون الحاجة إلى اتصال بالإنترنت.
 
-<p align="center">
-  <a href="#features">Features</a> •
-  <a href="#demo">Demo</a> •
-  <a href="#screenshots">Screenshots</a> •
-  <a href="#installation">Installation</a> •
-  <a href="#tech-stack">Tech Stack</a>
-</p>
+## الوثائق
 
-[![GitHub license](https://img.shields.io/github/license/lohitkolluri/Portfolio?style=flat-square)](LICENSE)
-[![Website](https://img.shields.io/website?style=flat-square&url=https%3A%2F%2Fportfolio-lohit.vercel.app)](https://portfolio-lohit.vercel.app)
-[![Made with React](https://img.shields.io/badge/Made%20with-React-61DAFB?style=flat-square&logo=react)](https://reactjs.org)
+- [وثيقة المتطلبات بالعربية](docs/requirements.ar.md)
+- [Requirements in English](docs/requirements.en.md)
+- [دليل الاستخدام بالعربية](docs/user-guide.ar.md)
+- [User guide in English](docs/user-guide.en.md)
 
-<p align="center">A modern, responsive portfolio website showcasing professional experience, projects, and skills. Built with React, Vite, and Tailwind CSS, featuring smooth animations and interactive 3D elements. ✨</p>
+## المتطلبات التقنية
 
-</div>
+- Node.js 20 أو أحدث
+- npm
 
-## ✨ Features
-
-<div align="center">
-
-```mermaid
-mindmap
-  root((Portfolio Website))
-    User Interface
-      Responsive Design
-      Smooth Animations
-      Interactive 3D Elements
-    Sections
-      About Me
-      Experience
-      Projects
-      Contact
-    Technical Features
-      React with Vite
-      Tailwind CSS Styling
-      EmailJS Integration
-    Integrations
-       Email Contact
-      Project Showcase
-```
-
-</div>
-
-## 🚀 Demo
-
-Experience the live portfolio at [https://portfolio-lohit.vercel.app](https://portfolio-lohit.vercel.app)
-
-## 🛠️ Installation
-
-1️⃣ Clone the repository:
-
-```bash
-git clone https://github.com/lohitkolluri/Portfolio-Website
-```
-
-2️⃣ Navigate to project directory:
-
-```bash
-cd Portfolio-Website
-```
-
-3️⃣ Install dependencies:
+## التشغيل
 
 ```bash
 npm install
-```
-
-4️⃣ Run development server:
-
-```bash
 npm run dev
 ```
 
-5️⃣ Open in browser:
+يشغّل الأمر خادم Vite ويفتح نافذة التطبيق. للاستعمال من المتصفح فقط:
 
-- Visit [http://localhost:3000](http://localhost:3000)
+```bash
+npm run web:dev
+```
 
-## 💻 Tech Stack
+يتطلب تشغيل نسخة المتصفح اتصال Electron بقاعدة البيانات، لذلك تعرض الواجهة تنبيهًا بدلًا من حفظ بيانات غير دائمة.
 
-<table align="center">
-  <tr>
-    <td align="center" width="96">
-      <img src="https://skillicons.dev/icons?i=react" width="48" height="48" alt="React" />
-      <br>React
-    </td>
-      <td align="center" width="96">
-      <img src="https://skillicons.dev/icons?i=vite" width="48" height="48" alt="Vite" />
-      <br>Vite
-    </td>
-    <td align="center" width="96">
-      <img src="https://skillicons.dev/icons?i=tailwind" width="48" height="48" alt="Tailwind CSS" />
-      <br>Tailwind CSS
-    </td>
-      <td align="center" width="96">
-      <img src="https://skillicons.dev/icons?i=threejs" width="48" height="48" alt="Three.js" />
-      <br>Three.js
-    </td>
-  </tr>
-</table>
+## تشغيل وبناء نسخة Windows
 
-## ⚡ Core Features
+على جهاز Windows ثبّت Node.js 20 أو أحدث، ثم من مجلد المشروع شغّل:
 
-- 📱 Responsive Design
+```bash
+npm install
+npm run dev
+```
 
-  - Mobile-first approach
-  - Seamless experience across all devices
-  - Adaptive layouts and components
+لبناء مُثبّت Windows بصيغة NSIS ‏(64-bit):
 
-- 🎯 Dynamic Content
+```bash
+npm run dist:win
+```
 
-  - Interactive project showcase
-  - Engaging experience section
-  - Animated skill representations
+يظهر المُثبّت في مجلد `release`. يُعاد بناء SQLite native module أثناء التثبيت ليتوافق مع Electron على Windows.
 
-- 🎨 Modern UI/UX
+الإصدار الحالي **0.1.0**. المُثبّت الجاهز لنظام Windows ‏64-bit هو `release/windows/Card Inventory Setup 0.1.0.exe`، ويتضمن البيع بصيغتي TXT وPDF والإعادة الجماعية حسب نطاق المعرّفات.
 
-  - Smooth Framer Motion animations
-  - Intuitive navigation
-  - Clean and professional design
-  - Interactive 3D elements using Three.js
+## الميزات
 
-- ✉️ Email Integration
-  - Contact form using EmailJS
+- استيراد ملفات Excel وCSV وTXT، مع دعم تحديد عدة ملفات.
+- معرّف داخلي تلقائي لكل بطاقة، وتتبّع الرقم التسلسلي وPIN والفئة والصلاحية والدفعة والمصدر والمورّد.
+- منع تكرار الرقم التسلسلي وإظهار أعداد البطاقات المستوردة والمكررة وغير الصالحة.
+- بحث بمعرّف البطاقة أو الرقم التسلسلي أو PIN أو رقم ملف الطباعة.
+- تسجيل مبيعات البطاقات حسب الشركة والمصدر والتاريخ.
+- استرجاع ملفات البيع وتصديرها إلى TXT وCSV وExcel وPDF.
+- تقارير للمخزون ومقارنة المبيعات حسب الشركة والفترة.
+- واجهة عربية افتراضيًا مع إمكانية التبديل إلى الإنجليزية؛ تعود اللغة إلى العربية عند تحديث التطبيق أو إعادة تشغيله.
+- تذييل موحّد ثابت أسفل النافذة في جميع الصفحات يعرض حقوق النشر باسم Samer Alsudani والسنة الحالية، مع تمرير محتوى الصفحة فوقه.
+- قاعدة البيانات `cards.sqlite` تُحفظ ضمن مجلد بيانات التطبيق الخاص بالمستخدم.
 
-## 📄 License
+## الاختبارات والبناء
 
-<div align="center">
+```bash
+npm test
+npm run build
+```
 
-MIT License © [Lohit Kolluri](LICENSE)
+لبناء حزمة سطح مكتب للمنصة الحالية (macOS أو Windows أو Linux):
 
-<img src="https://capsule-render.vercel.app/api?type=waving&color=gradient&height=100&section=footer" width="100%"/>
-
-</div>
+```bash
+npm run dist
+```

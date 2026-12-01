@@ -1,0 +1,29 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { getImportOrders, removeUploadedCategory } from './import-queue.js';
+
+test('groups each category across files and keeps its batch and source files', () => {
+  const files = [
+    { id: 1, file: { name: 'one.csv' }, cards: [{ category: 'EV5', serial: 'a' }, { category: 'EV10', serial: 'b' }] },
+    { id: 2, file: { name: 'two.csv' }, cards: [{ category: 'EV5', serial: 'c' }] },
+  ];
+  const batches = new Map([['EV5', { batchNumber: 'batch-1' }], ['EV10', { batchNumber: 'batch-2' }]]);
+  const orders = getImportOrders(files, batches);
+  assert.deepEqual(orders.map((order) => [order.category, order.batchNumber, order.cards.map((card) => card.serial), order.files]), [
+    ['EV5', 'batch-1', ['a', 'c'], ['one.csv', 'two.csv']],
+    ['EV10', 'batch-2', ['b'], ['one.csv']],
+  ]);
+  assert.deepEqual(getImportOrders(files.slice(1), batches)[0].files, ['two.csv']);
+});
+
+test('removing an uploaded category retains other categories and file errors', () => {
+  const files = [
+    { id: 1, file: { name: 'one.csv' }, cards: [{ category: 'EV5' }, { category: 'EV10' }] },
+    { id: 2, file: { name: 'two.csv' }, cards: [{ category: 'EV5' }] },
+    { id: 3, file: { name: 'bad.csv' }, cards: [], errorMessage: 'Invalid file' },
+  ];
+  const remaining = removeUploadedCategory(files, 'EV5');
+  assert.deepEqual(remaining.map((file) => file.id), [1, 3]);
+  assert.deepEqual(remaining[0].cards, [{ category: 'EV10' }]);
+  assert.equal(remaining[1].errorMessage, 'Invalid file');
+});
