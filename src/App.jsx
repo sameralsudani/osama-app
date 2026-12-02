@@ -121,6 +121,7 @@ function App() {
   const [returnMethod, setReturnMethod] = useState('selection');
   const [returnRangeForm, setReturnRangeForm] = useState({ type: 'serial', from: '', to: '' });
   const [returnPrintId, setReturnPrintId] = useState('');
+  const [returnSingleIdentifier, setReturnSingleIdentifier] = useState('');
   const [rangeMatches, setRangeMatches] = useState(null);
   const [pendingRangeReturn, setPendingRangeReturn] = useState(null);
   const [returnIds, setReturnIds] = useState([]);
@@ -1107,10 +1108,13 @@ function App() {
     setNotice(null);
     setRangeMatches(null);
     const printId = returnPrintId.trim();
+    const singleIdentifier = returnSingleIdentifier.trim();
     setReturnFilters((current) => ({
       ...current, query: '', category: '', offset: 0,
       range: returnMethod === 'printId'
         ? { type: 'printId', from: printId, to: printId }
+        : returnMethod === 'singleSerial' || returnMethod === 'singleCardId'
+        ? { type: returnMethod === 'singleSerial' ? 'serialExact' : 'cardIdExact', from: singleIdentifier, to: singleIdentifier }
         : { ...returnRangeForm, from: returnRangeForm.from.trim(), to: returnRangeForm.to.trim() },
     }));
   };
@@ -1123,11 +1127,14 @@ function App() {
           <label>{t.returnMethod}
             <select aria-label={t.returnMethod} disabled={savingBulkReturn} value={returnMethod} onChange={(event) => {
               setReturnMethod(event.target.value);
+              setReturnSingleIdentifier('');
               setRangeMatches(null);
               setReturnFilters((current) => ({ ...current, range: null, query: '', category: '', offset: 0 }));
             }}>
               <option value="selection">{t.selectCardsManually}</option>
               <option value="range">{t.returnByRange}</option>
+              <option value="singleSerial">{t.returnBySerial}</option>
+              <option value="singleCardId">{t.returnByCardId}</option>
               <option value="printId">{t.returnByPrintId}</option>
             </select>
           </label>
@@ -1141,6 +1148,14 @@ function App() {
                   setRangeMatches(null);
                   setReturnFilters((current) => ({ ...current, range: null, offset: 0 }));
                 }} /></label>
+              ) : returnMethod === 'singleSerial' || returnMethod === 'singleCardId' ? (
+                <label>{returnMethod === 'singleSerial' ? t.serialNumber : t.cardId}
+                  <input required dir="ltr" value={returnSingleIdentifier} onChange={(event) => {
+                    setReturnSingleIdentifier(event.target.value);
+                    setRangeMatches(null);
+                    setReturnFilters((current) => ({ ...current, range: null, offset: 0 }));
+                  }} />
+                </label>
               ) : (<>
               <label>{t.rangeIdentifier}
                 <select aria-label={t.rangeIdentifier} value={returnRangeForm.type} onChange={(event) => updateReturnRangeForm({ type: event.target.value, from: '', to: '' })}>
@@ -1152,8 +1167,8 @@ function App() {
               </>)}
             </fieldset>
             <div className="import-footer">
-              <p>{returnMethod === 'printId' ? t.returnPrintIdNote : t.returnRangeNote}</p>
-              <button type="submit" className="button button-outline" disabled={loading || savingBulkReturn || (returnMethod === 'printId' ? !returnPrintId.trim() : !returnRangeForm.from.trim() || !returnRangeForm.to.trim())}>{returnMethod === 'printId' ? t.previewPrintId : t.previewRange}</button>
+              <p>{returnMethod === 'printId' ? t.returnPrintIdNote : returnMethod === 'range' ? t.returnRangeNote : t.returnSingleNote}</p>
+              <button type="submit" className="button button-outline" disabled={loading || savingBulkReturn || (returnMethod === 'printId' ? !returnPrintId.trim() : returnMethod === 'range' ? !returnRangeForm.from.trim() || !returnRangeForm.to.trim() : !returnSingleIdentifier.trim())}>{returnMethod === 'printId' ? t.previewPrintId : returnMethod === 'range' ? t.previewRange : t.previewSingle}</button>
             </div>
           </form>
         ) : (
@@ -1190,7 +1205,7 @@ function App() {
           </div>
         )}
         {rangeReturnMode && (!cardReturnRange || rangeMatches === null) ? (
-          <p className="empty-message">{returnMethod === 'printId' ? t.previewPrintIdFirst : t.previewRangeFirst}</p>
+          <p className="empty-message">{returnMethod === 'printId' ? t.previewPrintIdFirst : returnMethod === 'range' ? t.previewRangeFirst : t.previewSingleFirst}</p>
         ) : (
         <>
         {renderPagination()}
@@ -1713,6 +1728,8 @@ function App() {
             <p>{pendingRangeReturn
               ? pendingRangeReturn.range.type === 'printId' && pendingRangeReturn.range.from === pendingRangeReturn.range.to
                 ? t.printIdReturnConfirmation(pendingRangeReturn.matches.length, pendingRangeReturn.range.from)
+                : pendingRangeReturn.range.type === 'serialExact' || pendingRangeReturn.range.type === 'cardIdExact'
+                ? t.singleReturnConfirmation(pendingRangeReturn.range.from)
                 : t.rangeReturnConfirmation(pendingRangeReturn.matches.length, pendingRangeReturn.range.from, pendingRangeReturn.range.to)
               : t.bulkReturnConfirmation(returnIds.length)}</p>
             <div className="modal-actions">

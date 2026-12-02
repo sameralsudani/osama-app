@@ -12,20 +12,28 @@ function returnRangeSql(range) {
   let start;
   let end;
   let condition;
-  if (range?.type === 'serial') {
+  if (range?.type === 'serialExact') {
+    if (!/^\d{10,11}$/.test(from) || from !== to) {
+      throw new Error('Enter a valid serial number (10 or 11 digits).');
+    }
+    return { condition: 'c.serial = @rangeSerial', params: { rangeSerial: from } };
+  } else if (range?.type === 'serial') {
     if (!/^\d{10,11}$/.test(from) || !/^\d{10,11}$/.test(to)) {
       throw new Error('Enter valid From and To serial numbers (10 or 11 digits).');
     }
     start = Number(from);
     end = Number(to);
     condition = 'CAST(c.serial AS INTEGER) BETWEEN @rangeFrom AND @rangeTo';
-  } else if (range?.type === 'cardId') {
+  } else if (range?.type === 'cardId' || range?.type === 'cardIdExact') {
     const first = /^CARD-(\d+)$/i.exec(from);
     const last = /^CARD-(\d+)$/i.exec(to);
     start = first ? Number(first[1]) : NaN;
     end = last ? Number(last[1]) : NaN;
-    if (!Number.isSafeInteger(start) || start < 1 || !Number.isSafeInteger(end) || end < 1) {
-      throw new Error('Enter valid From and To Card IDs (CARD-00000001).');
+    if (!Number.isSafeInteger(start) || start < 1 || !Number.isSafeInteger(end) || end < 1 ||
+        (range.type === 'cardIdExact' && start !== end)) {
+      throw new Error(range.type === 'cardIdExact'
+        ? 'Enter a valid Card ID (CARD-00000001).'
+        : 'Enter valid From and To Card IDs (CARD-00000001).');
     }
     condition = 'c.id BETWEEN @rangeFrom AND @rangeTo';
   } else if (range?.type === 'printId') {

@@ -802,6 +802,32 @@ test('serial range preview is inclusive, numeric, sold-only and returns matches 
   });
 });
 
+test('single serial and Card ID returns match exactly and reject stale previews', () => {
+  withDatabase((database) => {
+    database.importCards([
+      { serial: '0123456789', pin: '01234567890123', category: 'EV1' },
+      { serial: '00123456789', pin: '11234567890123', category: 'EV1' },
+      { serial: '12345678901', pin: '21234567890123', category: 'EV1' },
+    ]);
+    database.recordSale({ cardIds: [1, 2, 3], company: 'Buyer', saleDate: '2026-11-30' });
+    const serialRange = { type: 'serialExact', from: '0123456789', to: '0123456789' };
+    const preview = database.listCards({ returnRange: serialRange });
+    assert.deepEqual(preview.returnMatches.map((card) => card.id), [1]);
+    assert.deepEqual(database.returnCardsByRange({ range: serialRange, matches: preview.returnMatches }), { count: 1 });
+    assert.equal(database.getCardsByIds([2])[0].status, 'sold');
+    assert.throws(() => database.listCards({ returnRange: { ...serialRange, to: '00123456789' } }), /valid serial/);
+    assert.throws(() => database.listCards({ returnRange: { ...serialRange, from: '123' } }), /valid serial/);
+    const idRange = { type: 'cardIdExact', from: 'card-00000002', to: 'card-00000002' };
+    const idPreview = database.listCards({ returnRange: idRange });
+    assert.deepEqual(idPreview.returnMatches.map((card) => card.id), [2]);
+    assert.throws(() => database.listCards({ returnRange: { ...idRange, to: 'CARD-00000003' } }), /valid Card ID/);
+    database.returnCard(2);
+    database.recordSale({ cardIds: [2], company: 'New buyer', saleDate: '2026-12-01' });
+    assert.throws(() => database.returnCardsByRange({ range: idRange, matches: idPreview.returnMatches }), /changed.*Preview/);
+    assert.equal(database.getCardsByIds([2, 3]).filter((card) => card.status === 'sold').length, 2);
+  });
+});
+
 test('Card ID ranges include endpoints and exclude already returned or available cards', () => {
   withDatabase((database) => {
     database.importCards(Array.from({ length: 5 }, (_, index) => ({
