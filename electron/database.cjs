@@ -377,8 +377,8 @@ function createDatabase(databasePath) {
     const count = db.prepare('SELECT COUNT(*) AS count FROM cards WHERE order_id = ?').get(orderId).count;
     if (count !== expectedCardCount) throw new Error('Order cards changed. Refresh the orders list and try again.');
     const sold = db.prepare("SELECT 1 FROM cards WHERE order_id = ? AND (status = 'sold' OR sale_id IS NOT NULL) LIMIT 1").get(orderId);
-    const history = db.prepare('SELECT 1 FROM sale_cards sc JOIN cards c ON c.id = sc.card_id WHERE c.order_id = ? LIMIT 1').get(orderId);
-    if (sold || history) throw new Error('Cannot delete an order containing cards with sales history.');
+    if (sold) throw new Error('Cannot delete an order containing sold cards. Return them first.');
+    db.prepare('DELETE FROM sale_cards WHERE card_id IN (SELECT id FROM cards WHERE order_id = ?)').run(orderId);
     db.prepare('DELETE FROM cards WHERE order_id = ?').run(orderId);
     db.prepare('DELETE FROM supplier_orders WHERE id = ?').run(orderId);
     return { deletedCards: count };
@@ -449,6 +449,9 @@ function createDatabase(databasePath) {
     }
     if (selectedCards.some((card) => card.status !== 'available')) {
       throw new Error('Some selected cards have already been sold.');
+    }
+    if (!selectedCards[0].category.trim() || selectedCards.some((card) => card.category !== selectedCards[0].category)) {
+      throw new Error('Select cards from only one category.');
     }
 
     const saleResult = db.prepare(`
@@ -686,11 +689,12 @@ function createDatabase(databasePath) {
     const cards = db.prepare(`
       SELECT c.id, ${CARD_ID_SQL} AS cardId, c.serial, c.pin, c.category,
         c.expires_on AS expiresOn, c.batch, ${CARD_SOURCE_SQL} AS source,
-        ${CARD_SOURCE_SQL} AS supplier, c.supplier_id AS supplierId,
+        ${CARD_SOURCE_SQL} AS supplier, c.supplier_id AS supplierId, s.file_number AS printId,
         CASE WHEN sc.returned_at IS NOT NULL THEN 'returned' ELSE 'sold' END AS status,
         sc.returned_at AS returnedAt
       FROM cards c
       JOIN sale_cards sc ON sc.card_id = c.id
+      JOIN sales s ON s.id = sc.sale_id
       LEFT JOIN suppliers sp ON c.supplier_id = sp.id
       WHERE sc.sale_id = ?
       ORDER BY c.category, c.serial
@@ -698,9 +702,20 @@ function createDatabase(databasePath) {
     return { sale, cards };
   }
 
+  const resetData = db.transaction(() => {
+    db.exec(`
+      DELETE FROM sale_cards;
+      DELETE FROM cards;
+      DELETE FROM supplier_orders;
+      DELETE FROM sales;
+      DELETE FROM suppliers;
+    `);
+  });
+
   return {
     close: () => db.close(),
     backup: (destination) => db.backup(destination),
+    resetData: () => resetData.immediate(),
     getDashboard,
     getCardsByIds,
     getSaleCards,

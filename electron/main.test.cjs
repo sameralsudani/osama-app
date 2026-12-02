@@ -6,7 +6,8 @@ const test = require('node:test');
 const vm = require('node:vm');
 const { createRequire } = require('node:module');
 const { createDatabase } = require('./database.cjs');
-const { createBackup } = require('./backup.cjs');
+const { createBackup, restoreBackup } = require('./backup.cjs');
+const Database = require('better-sqlite3');
 
 test('restore IPC cancels safely, blocks conflicting operations, and restarts after success', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'card-restore-ipc-'));
@@ -123,13 +124,128 @@ test('restore IPC cancels safely, blocks conflicting operations, and restarts af
   }
 });
 
-test('PDF export uses receipt-sized pages and rejects overflowing card details', async () => {
+test('reset IPC requires confirmation and a verified backup, preserves settings, and reloads', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'card-reset-ipc-'));
+  const databasePath = path.join(directory, 'cards.sqlite');
+  let seed = createDatabase(databasePath);
+  let reopened;
+  let snapshot;
+  try {
+    seed.importCards([{ serial: '12345678901', pin: '01234567890123', category: 'EV5' }], { supplier: 'Supplier', batch: 'BATCH-1' });
+    const sale = seed.recordSale({ cardIds: [1], company: 'Buyer', saleDate: '2026-12-01' });
+    seed.close();
+    seed = null;
+    const handlers = new Map();
+    const dialogs = [];
+    let response = 0;
+    let deferredConfirmation;
+    let reloads = 0;
+    const appEvents = new Map();
+    let resolveReady;
+    const ready = new Promise((resolve) => { resolveReady = resolve; });
+    class Window {
+      constructor() { this.webContents = { setWindowOpenHandler() {}, send() {} }; resolveReady(); }
+      on() {}
+      isDestroyed() { return false; }
+      loadFile() {}
+      reload() { reloads += 1; }
+      static getAllWindows() { return []; }
+    }
+    const app = {
+      isPackaged: true, requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(),
+      on: (name, handler) => appEvents.set(name, handler), setName() {}, getPath: () => directory,
+    };
+    const electron = {
+      app, BrowserWindow: Window,
+      ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
+      dialog: {
+        showOpenDialog: async () => ({ canceled: false, filePaths: [directory] }),
+        showMessageBox: async (_window, options) => {
+          dialogs.push(options);
+          if (options.type !== 'warning') return { response: 0 };
+          if (deferredConfirmation) return new Promise((resolve) => { deferredConfirmation(resolve); });
+          return { response };
+        },
+        showErrorBox: (_title, message) => { throw new Error(message); },
+      },
+    };
+    const mainPath = path.join(__dirname, 'main.cjs');
+    const mainRequire = createRequire(mainPath);
+    vm.runInNewContext(fs.readFileSync(mainPath, 'utf8'), {
+      require: (id) => id === 'electron' ? electron : mainRequire(id),
+      __dirname, process, Buffer, console, setInterval: () => 1, clearInterval() {},
+    }, { filename: mainPath });
+    await ready;
+    await new Promise((resolve) => setImmediate(resolve));
+    const configured = await handlers.get('database:configure-automatic-backup')(null);
+    assert.equal(configured.status.directory, directory);
+    const settingsPath = path.join(directory, 'automatic-backup-settings.json');
+    const settingsBefore = fs.readFileSync(settingsPath, 'utf8');
+    const automaticBackupPath = configured.status.lastBackupPath;
+    const reset = handlers.get('database:reset');
+    let finishConfirmation;
+    deferredConfirmation = (resolve) => { finishConfirmation = resolve; };
+    const pending = reset(null, 'en');
+    assert.equal(dialogs.at(-1).defaultId, 0);
+    assert.equal(dialogs.at(-1).cancelId, 0);
+    await assert.rejects(handlers.get('cards:dashboard')(null), /reset is in progress/);
+    await assert.rejects(handlers.get('database:restore')(null, 'en'), /reset is in progress/);
+    await assert.rejects(reset(null, 'en'), /already in progress/);
+    finishConfirmation({ response: 0 });
+    assert.equal((await pending).canceled, true);
+    assert.equal((await handlers.get('cards:dashboard')(null)).total, 1);
+    assert.equal(fs.existsSync(path.join(directory, 'reset-safety-backups')), false);
+    deferredConfirmation = null;
+    response = 1;
+    const safetyDirectory = path.join(directory, 'reset-safety-backups');
+    fs.writeFileSync(safetyDirectory, 'not a directory');
+    await assert.rejects(reset(null, 'en'));
+    assert.equal((await handlers.get('cards:dashboard')(null)).total, 1);
+    assert.equal(reloads, 0);
+    fs.unlinkSync(safetyDirectory);
+    assert.equal((await reset(null, 'en')).canceled, false);
+    assert.equal(reloads, 1);
+    const backupName = fs.readdirSync(safetyDirectory).find((name) => name.endsWith('.sqlite'));
+    assert.ok(backupName);
+    const safetyPath = path.join(safetyDirectory, backupName);
+    assert.ok(dialogs.at(-1).detail.includes(safetyPath));
+    snapshot = new Database(safetyPath, { readonly: true });
+    assert.equal(snapshot.prepare('SELECT COUNT(*) AS count FROM cards').get().count, 1);
+    assert.equal(snapshot.prepare('SELECT file_number FROM sales').get().file_number, sale.fileNumber);
+    assert.equal(snapshot.prepare('SELECT COUNT(*) AS count FROM suppliers').get().count, 1);
+    assert.equal(snapshot.pragma('integrity_check', { simple: true }), 'ok');
+    assert.equal(fs.readFileSync(settingsPath, 'utf8'), settingsBefore);
+    assert.ok(fs.existsSync(automaticBackupPath));
+    assert.equal((await handlers.get('cards:dashboard')(null)).total, 0);
+    appEvents.get('before-quit')({ preventDefault: () => { throw new Error('Unexpected shutdown block'); } });
+    reopened = createDatabase(databasePath);
+    assert.equal(reopened.getDashboard().total, 0);
+    assert.equal(reopened.listSales().length, 0);
+    assert.equal(reopened.listOrders().length, 0);
+    assert.equal(reopened.listSuppliers().length, 0);
+    await restoreBackup(reopened, databasePath, safetyPath, path.join(directory, 'restore-safety-backups'));
+    assert.equal(reopened.getDashboard().total, 1);
+    assert.equal(reopened.getSaleCards(sale.id).sale.fileNumber, sale.fileNumber);
+  } finally {
+    seed?.close();
+    reopened?.close();
+    snapshot?.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('PDF export and sale printing use receipt pages and reject invalid output', async () => {
   const handlers = new Map();
   const writes = [];
   let overflow = false;
   let printed = 0;
   let destroyed = 0;
   let pdfOptions;
+  let printOptions;
+  let printSuccess = true;
+  let printReason = '';
+  let printCalls = 0;
+  let documentHtml = '';
   let resolveReady;
   const ready = new Promise((resolve) => { resolveReady = resolve; });
   class Window {
@@ -139,6 +255,7 @@ test('PDF export uses receipt-sized pages and rejects overflowing card details',
         send() {},
         executeJavaScript: async () => overflow,
         printToPDF: async (options) => { printed += 1; pdfOptions = options; return Buffer.from('PDF'); },
+        print: (options, callback) => { printCalls += 1; printOptions = options; callback(printSuccess, printReason); },
       };
       if (options.show === false) return;
       resolveReady();
@@ -146,7 +263,7 @@ test('PDF export uses receipt-sized pages and rejects overflowing card details',
     on() {}
     isDestroyed() { return false; }
     loadFile() {}
-    async loadURL() {}
+    async loadURL(url) { documentHtml = decodeURIComponent(url.split(',').slice(1).join(',')); }
     destroy() { destroyed += 1; }
     static getAllWindows() { return []; }
   }
@@ -165,7 +282,17 @@ test('PDF export uses receipt-sized pages and rejects overflowing card details',
     require: (id) => {
       if (id === 'electron') return electron;
       if (id === 'node:fs/promises') return { writeFile: async (...args) => writes.push(args) };
-      if (id === './database.cjs') return { createDatabase: () => ({}) };
+      if (id === './database.cjs') return {
+        createDatabase: () => ({
+          getSaleCards: (saleId) => [7, 9].includes(saleId) ? {
+            sale: { id: saleId, fileNumber: `P-20261201-0000${saleId}`, company: 'Buyer', saleDate: '2026-12-01' },
+            cards: [
+              { cardId: 'CARD-00000001', serial: '12345678901', pin: '01234567890123', category: 'EV5' },
+              ...(saleId === 9 ? [{ cardId: 'CARD-00000002', serial: '12345678902', pin: '01234567890124', category: 'EV10' }] : []),
+            ],
+          } : null,
+        }),
+      };
       if (id === './automatic-backup.cjs') return {
         createAutomaticBackupManager: () => ({ load: async () => {}, run: async () => {}, status: () => ({}) }),
       };
@@ -192,4 +319,34 @@ test('PDF export uses receipt-sized pages and rejects overflowing card details',
   assert.equal(pdfOptions.preferCSSPageSize, true);
   assert.equal(writes.length, 1);
   assert.equal(destroyed, 2);
+
+  const printSale = handlers.get('sales:print');
+  await assert.rejects(printSale(null, 0, 'en'), /Invalid sale ID/);
+  await assert.rejects(printSale(null, 8, 'en'), /Print ID was not found/);
+  assert.equal((await printSale(null, 7, 'en')).canceled, false);
+  assert.equal(printOptions.silent, false);
+  assert.equal(printOptions.pageSize.width, 53000);
+  assert.equal(printOptions.pageSize.height, 100000);
+  assert.ok(documentHtml.includes('P-20261201-00007'));
+  assert.ok(documentHtml.includes('01234567890123'));
+  assert.equal(printCalls, 1);
+  printSuccess = false;
+  printReason = 'Print job canceled';
+  assert.equal((await printSale(null, 7, 'en')).canceled, true);
+  printReason = 'Printer unavailable';
+  await assert.rejects(printSale(null, 7, 'en'), /Printer unavailable/);
+  overflow = true;
+  await assert.rejects(printSale(null, 7, 'en'), /too long to fit/);
+  assert.equal(printCalls, 3);
+  assert.equal(destroyed, 6);
+  overflow = false;
+  printSuccess = true;
+  await assert.rejects(save(null, { ...input, cards: [...input.cards, { ...input.cards[0], category: 'EV10' }] }), /only one category/);
+  await assert.rejects(save(null, { ...input, cards: [{ ...input.cards[0], category: '' }] }), /only one category/);
+  await assert.rejects(printSale(null, 9, 'en'), /only one category/);
+  await assert.rejects(printSale(null, 9, 'en', 'EV1'), /category from this sale/);
+  assert.equal((await printSale(null, 9, 'en', 'EV10')).canceled, false);
+  assert.ok(documentHtml.includes('CARD-00000002'));
+  assert.ok(!documentHtml.includes('CARD-00000001'));
+  assert.ok(documentHtml.includes('P-20261201-00009'));
 });

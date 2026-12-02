@@ -6,9 +6,22 @@ import {
   cardExportRows,
   formatCardTxt,
   maskPin,
+  pdfFileName,
   parseUploadedSheet,
   parseUploadedTextFile,
+  txtFileName,
 } from './utils.js';
+
+test('PDF filenames put the company first, then quantity, categories and local timestamp', () => {
+  const date = new Date(2026, 10, 24, 12, 16, 18);
+  assert.equal(pdfFileName([{ category: 'EV10' }, { category: 'EV10' }], 'Ali co', date), 'Ali_co_2_10000IQD_2026_11_24_12_16_18.pdf');
+  assert.equal(pdfFileName([{ category: 'EV10' }, { category: 'EV15' }, { category: 'Other/plan' }], 'Buyer / Co', date), 'Buyer_-_Co_3_10000IQD_15000IQD_Other-plan_2026_11_24_12_16_18.pdf');
+});
+
+test('TXT filenames use company, categories, quantity and sale date', () => {
+  assert.equal(txtFileName([{ category: 'EV50' }, { category: 'EV50' }], 'Ali co', '2026-11-21'), 'Ali_co_EV50_2_2026-11-21.txt');
+  assert.equal(txtFileName([{ category: 'EV50' }, { category: 'EV10' }, { category: 'EV50' }], 'Buyer / Co', '2026-12-02'), 'Buyer_-_Co_EV50_EV10_3_2026-12-02.txt');
+});
 
 test('masks displayed PINs except their final four digits', () => {
   assert.equal(maskPin('000223559185459'), '***********5459');
@@ -27,6 +40,20 @@ test('TXT card export uses unquoted serial, PIN, and expiration with LF and no h
   assert.equal(formatCardTxt([{ ...cards[0], expiresOn: null }]), '12345678901,01234567890123,');
   assert.throws(() => formatCardTxt([{ ...cards[0], expiresOn: '31/10/2028' }]), /invalid serial, PIN, or expiration date/);
   assert.throws(() => formatCardTxt([{ ...cards[0], pin: 'invalid' }]), /invalid serial, PIN, or expiration date/);
+});
+
+test('pasted TXT uses the selected category for plain and labelled card rows', () => {
+  const text = [
+    '12345678901,01234567890123,2028-10-31',
+    'Serial: 12345678902 PIN: 11234567890123 Expiry Date: 2028-10-31 EV10',
+    '12345678903,11234567890123,2028-10-31',
+  ].join('\n');
+  assert.deepEqual(parseUploadedTextFile(text, '', 'EV5').rows, [
+    '12345678901,01234567890123,2028-10-31,EV5',
+    '12345678903,11234567890123,2028-10-31,EV5',
+    '12345678902,11234567890123,2028-10-31,EV5',
+  ]);
+  assert.deepEqual(parseUploadedTextFile('12345678901,01234567890123,2028-10-31').rows, []);
 });
 
 test('card exports preserve card suppliers separately from the sale supplier', () => {
@@ -62,6 +89,22 @@ const getSheet = (rows) => {
   XLSX.utils.book_append_sheet(workbook, sheet, 'Sheet1');
   return sheet;
 };
+
+test('imports TXT, CSV and spreadsheets with missing expiration dates', () => {
+  assert.deepEqual(parseUploadedTextFile('12345678901,11234567890123,', 'EV5.txt').rows,
+    ['12345678901,11234567890123,,EV5']);
+  const lines = 'SerialNumber,PIN,ProductSKU\n12345678902,01234567890123,EV5K';
+  assert.deepEqual(parseUploadedTextFile(lines, 'cards.csv').rows, ['12345678902,01234567890123,,EV5']);
+  const sheet = getSheet([
+    ['SerialNumber', 'PIN', 'ProductSKU'],
+    ['12345678903', '01234567890123', 'EV5K'],
+  ]);
+  assert.deepEqual(parseUploadedSheet(sheet).rows, ['12345678903,01234567890123,,EV5']);
+  const noHeaders = getSheet([['12345678905', '012345678901234567', 'EV5K']]);
+  assert.deepEqual(parseUploadedSheet(noHeaders).rows, ['12345678905,012345678901234567,,EV5']);
+  assert.deepEqual(parseUploadedTextFile('Serial: 12345678904 PIN: 01234567890123 EV5K').rows,
+    ['12345678904,01234567890123,,EV5']);
+});
 
 for (const { product, expected } of categoryCases) {
   test(`parses structured spreadsheet rows for ${product}`, () => {

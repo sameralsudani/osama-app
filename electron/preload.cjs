@@ -31,6 +31,8 @@ contextBridge.exposeInMainWorld('cardApp', {
     return () => ipcRenderer.removeListener('database:automatic-backup-status', handler);
   },
   restoreDatabase: (language) => ipcRenderer.invoke('database:restore', language),
+  resetDatabase: (language) => ipcRenderer.invoke('database:reset', language),
   saveFile: (payload) => ipcRenderer.invoke('files:save', payload),
   savePdf: (payload) => ipcRenderer.invoke('files:save-pdf', payload),
+  printSaleCategory: (saleId, language, category) => ipcRenderer.invoke('sales:print', saleId, language, category),
 });

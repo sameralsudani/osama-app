@@ -949,6 +949,50 @@ button:disabled {
   font-size: 14px;
 }
 
+.paste-hint {
+  color: #687389;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.paste-fields {
+  margin-top: 12px;
+}
+
+.paste-input {
+  display: grid;
+  gap: 7px;
+  margin: 14px 0;
+  color: #586379;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.paste-input textarea {
+  width: 100%;
+  min-height: 130px;
+  padding: 11px;
+  border: 1px solid #e5e8f0;
+  border-radius: 7px;
+  color: #30394f;
+  font: inherit;
+  resize: vertical;
+}
+
+.app-shell[dir="rtl"] .paste-input textarea {
+  text-align: right;
+}
+
+.paste-input textarea:focus {
+  outline: 0;
+  border-color: #9b87e5;
+  box-shadow: 0 0 0 3px #8f7ade1c;
+}
+
+.paste-queued {
+  margin-top: 8px;
+}
+
 .drop-zone {
   position: relative;
   display: flex;
@@ -1050,8 +1094,24 @@ button:disabled {
 }
 
 .import-queue-panel .data-table {
-  min-width: 620px;
+  min-width: 800px;
   table-layout: fixed;
+}
+
+.import-expiration {
+  display: grid;
+  gap: 5px;
+  font-size: 10px;
+  white-space: normal;
+}
+
+.import-expiration input {
+  width: 100%;
+  min-width: 125px;
+  padding: 6px;
+  border: 1px solid #e5e8f0;
+  border-radius: 7px;
+  direction: ltr;
 }
 
 .import-queue-panel .data-table th:first-child {

@@ -36,8 +36,9 @@ The dashboard shows total, available, and sold cards; sales for today; inventory
 
 1. Open **Import Cards**.
 2. Use **Choose Excel and CSV files** for `.xls`, `.xlsx`, or `.csv` files, and **Choose TXT files** for `.txt` files. You can select multiple files in each section.
+   Alternatively, use **Paste card content**, choose the category to apply to every pasted card, paste TXT-style content such as `serial,PIN,expiration date` per line, and choose **Add to upload queue**. Select a supplier before uploading pasted cards. Pasted cards join other queued cards in the same category; use the remove button to remove a pasted entry before upload.
 3. The app groups cards of the same category across all selected files into one queue row. Each row shows its source files, category, quantity, and automatically generated batch number in `YYYYMMDD-001` format.
-4. Select an active **Supplier** from the managed list, then choose **Upload** for each category you want to import. Use **Manage suppliers** to add or edit suppliers. Supplier selection remains optional when unknown. Each category is a separate order with its own batch number. Removing a file removes its remaining cards from the queue.
+4. Select an active **Supplier** from the managed list, then choose **Upload** for each category you want to import. If any cards lack an expiration date, enter the missing date on that category's queue row; it applies only to cards without a date. Use **Manage suppliers** to add or edit suppliers. Supplier selection remains optional when unknown, except for pasted cards. Each category is a separate order with its own batch number. Removing a file removes its remaining cards from the queue.
 5. Review the result message for each upload. Files that cannot be parsed or do not contain valid cards show an error in the selected-files list. If batch generation fails, use **Retry** on the affected order.
 
 The importer extracts serial number, PIN, category, and expiration date from supported card-file formats. Serial numbers must contain 10 or 11 digits, PINs 13–18 digits, and a category must be present. Duplicate serial numbers and invalid rows are skipped. Each upload reports inserted, duplicate, and invalid counts.
@@ -63,9 +64,9 @@ Open **Orders** to track supplier receipts separately from customer sales.
 3. Open **Orders** to search and review these orders. Manual order creation is not available. **Import Cards** on this page takes you back to the upload workflow.
 4. **Export CSV summary** saves the displayed order's number, company, category, quantity, order date, status, and batch. It does not export PINs, create a sale, or change card status. Cancelling the save dialog changes nothing.
 
-Use **Delete order** to permanently remove an order and all its linked cards after reviewing the count and confirming. Orders containing any card that has ever been sold cannot be deleted, even if the card was returned; sales history remains intact. Create a backup before deleting. Pending or cancelled orders with no linked cards can also be deleted.
+Use **Delete order** to permanently remove an order and all its linked cards after reviewing the count and confirming. Return every currently sold card in the order before deleting it. Deletion also permanently removes those cards from all past sale details, changing sale counts; sale records remain, including records with no cards. Cards belonging to other orders are unaffected. Previously exported files are not changed. Create a backup before deleting. Pending or cancelled orders with no linked cards can also be deleted.
 
-Pending orders created previously retain their **Receive cards** and **Cancel order** actions. Receiving those older orders still requires exactly the expected category and quantity, without duplicates or invalid cards.
+Pending orders created previously retain their **Receive cards** and **Cancel order** actions. Receiving those older orders still requires exactly the expected category and quantity, without duplicates or invalid cards. Enter an expiration date in the receipt dialog if any received cards lack one; existing dates are preserved.
 
 Existing batches appear as Completed orders, grouped by supplier, category, and batch, using the earliest recorded import date. Older cards without a batch are grouped by supplier, category, and import date. Unknown supplier/batch values display a dash. Ordinary imports also create Completed orders for the cards actually inserted, excluding skipped duplicates/invalid rows. Order quantities and card associations remain unchanged after sales and returns.
 
@@ -76,6 +77,10 @@ Open **Inventory & Search**. Search by Card ID, serial number, PIN, or Print ID;
 Card PINs in the app's tables are masked except for their last four digits. Search still uses the full PIN, and exported files and printed lists contain the full PIN; protect them accordingly.
 
 The table displays 25 cards per page by default. Pagination controls above and below the table let you choose 25, 50, or 100 cards per page, move to the previous/next page, or jump directly to a page. The bottom pagination stays visible while scrolling the inventory. Changing search, filters, or page size returns to the first page. Only available cards can be selected. Selections remain in place when moving between pages. **Record sale & export TXT** and **Record sale & export PDF** ask for the recipient and sale date, record the cards as sold, then open a save dialog for the chosen format. If you cancel the save dialog or saving fails, the sale remains recorded. **Export CSV** exports a spreadsheet-friendly file without changing card status.
+
+Select cards from only one category for each sale, print, or inventory CSV export. If the selection spans categories, change it before proceeding.
+
+To print cards for a company, select available cards and choose **Record sale & print cards**. Enter the recipient and date and confirm; the app records the sale with its Print ID before opening the printer dialog. If printing is canceled or fails, the cards remain sold. Retrieve the sale in **Sales & Printing** to print it again with the same Print ID. A successful response means the print job was sent to the printer, not that physical printing was verified.
 
 ## 5. Record a sale
 
@@ -90,19 +95,21 @@ Selected cards change to **Sold**, and the app creates a sale record with a file
 
 Open **Bulk Sale**. Choose a category, enter the quantity (for example, 100), recipient company, optional sale supplier, and sale date. Select **TXT** or **PDF** under **Sale export format**. The form shows the available count for that category. Choose **Confirm sale & save TXT/PDF**.
 
-The app selects exactly that many of the oldest available cards (import time, then Card ID), records one sale with its chosen export format, and opens the file save dialog. TXT contains **serial number, PIN, expiration date** in that order, comma-separated and without a header. If stock has changed and there are not enough available cards, nothing is sold. Canceling or failing to save the file leaves the sale recorded; retrieve it from **Sales & Printing** to export again without creating another sale. The sales table shows the original TXT/PDF format; older sales without a recorded format show a dash. To print, open the saved PDF or retrieve the sale and use **Print List**.
+The app selects exactly that many of the oldest available cards (import time, then Card ID), records one sale with its chosen export format, and opens the file save dialog. TXT contains **serial number, PIN, expiration date** in that order, comma-separated and without a header. If stock has changed and there are not enough available cards, nothing is sold. Canceling or failing to save the file leaves the sale recorded; retrieve it from **Sales & Printing** to export again without creating another sale. The sales table shows the original TXT/PDF format; direct-print sales and older sales without a recorded format show a dash. To print, open the saved PDF or retrieve the sale and choose **Print cards**.
 
 ### Return a sold card
 
 In **Inventory & Search**, filter by **Sold**, find the card, and choose **Return to inventory**. Confirm to make it available again. Cancel leaves it unchanged. Only return a card if the buyer no longer has a usable copy.
 
-The original sale retains the card and shows it as **Returned**, even if it is sold again later. Historical sale counts remain the original quantities; dashboard available/sold totals reflect current inventory. A return does not revoke previously exported files.
+The original sale retains the card and shows it as **Returned**, even if it is sold again later, unless its supplier order is deleted. Historical sale counts remain the original quantities until such deletion; dashboard available/sold totals reflect current inventory. A return does not revoke previously exported files.
 
 ### Return multiple cards
 
 Open **Bulk Return**. This tab lists only sold cards. Search by Card ID, serial, PIN, or print number, or filter by category. Select individual cards or use the header checkbox to select the current page. Selection is independent of sale selections and remains across pages and searches.
 
-Choose **Return selected cards**, review the selected count and usable-copy warning, then confirm. Cancel leaves all cards unchanged. All selected cards are returned together; if any card is missing or no longer sold, none are returned. Sale records and original quantities remain intact.
+Choose **Return selected cards**, review the selected count and usable-copy warning, then confirm. Cancel leaves all cards unchanged. All selected cards are returned together; if any card is missing or no longer sold, none are returned. Sale records and original quantities remain intact unless the supplier order is later deleted.
+
+To return an entire print, choose **Return entire print by Print ID**, enter its Print ID, and choose **Preview Print ID**. Review the count and choose **Return all matching cards**, then confirm. The return includes all pages but only cards still sold in that sale; cards already returned or resold to another buyer are excluded. If the matching cards change after preview, nothing is returned until you preview again.
 
 For range-based returns, change **Card selection method** to **Return by identifier range**. Choose **Serial Number**, **Card ID**, or **Print ID**, enter **From** and **To**, then choose **Preview range**. Either endpoint order is accepted, including highest first as listed in the table; both endpoints are included. Preview rows keep their existing newest-Card-ID-first order. Serial numbers and Card IDs are compared numerically; Print IDs are ordered by date, then sequence. Use the same value in both fields to match one identifier.
 
@@ -115,9 +122,11 @@ Review the total and paginated preview, then choose **Return all matching cards*
 3. Select **Retrieve / Print** on a sale row to display its cards.
 4. Choose TXT, CSV, Excel, or PDF. A system dialog lets you choose where to save the export.
 
-Export filenames use available details such as company, sale supplier, file number, and date. TXT exports contain **serial number,PIN,expiration date**, one unquoted row per card without a header, including when re-exporting a sale. Lines use LF separators; the final row has no trailing newline. A missing expiration date leaves the third field blank. Invalid serials, PINs, or non-ISO expiration dates cause the export to fail visibly. CSV and Excel use separate **Supplier** (per card) and **SaleSupplier** columns, along with Card ID, category, file number, sale date, and batch. PDFs show the sale supplier in the sale details and each card's supplier on the card. Use **Print List** to send the displayed list to the system printer. Previously recorded sale source values remain available as sale suppliers.
+For older sales containing multiple categories, choose a category in the sale details before printing or exporting. Only that category is included; the original sale and Print ID remain unchanged.
 
-PDFs use one receipt-style card per 53 × 100 mm page, with the category and full PIN centered above the card and sale details. Existing identifiers retain their formats. If the details are too long to fit, the export reports an error instead of clipping them.
+TXT filenames use company, category, card count, and sale date, for example `Ali_co_EV50_1300_2026-11-21.txt`. PDF filenames use company, card count, category tag, and the local export timestamp, for example `Ali_co_2_10000IQD_2026_11_24_12_16_18.pdf`. Neither filename includes the Print ID. CSV and Excel filenames use available details such as company, sale supplier, Print ID, and date. Re-exports and reprints reuse the sale's original Print ID. TXT exports contain **serial number,PIN,expiration date**, one unquoted row per card without a header or Print ID, including when re-exporting a sale. Lines use LF separators; the final row has no trailing newline. A missing expiration date leaves the third field blank. Invalid serials, PINs, or non-ISO expiration dates cause the export to fail visibly. CSV and Excel use separate **Supplier** (per card) and **SaleSupplier** columns, along with Card ID, category, file number, sale date, and batch. PDFs show the sale supplier in the sale details and each card's supplier on the card. Use **Print cards** for receipt-style cards or **Print List** for the displayed sale list. Previously recorded sale source values remain available as sale suppliers.
+
+PDFs and direct card printing use one English receipt-style card with the Asiacell logo per 53 × 100 mm page, regardless of app language. The amount and full PIN are centered above the card and sale details. The amount comes from the card category, for example `EV10` shows `AsiaCell - 10000IQD`; categories without a known monetary amount show `Unavailable`. The original category code and identifiers remain in the details. If the details are too long to fit, the export reports an error instead of clipping them.
 
 ## 7. Reports and date comparisons
 
@@ -138,6 +147,8 @@ The daily backup reminder appears in the app. Choose **Choose folder** in the re
 Choose a secure folder on a separate drive or a trusted cloud-synced location: a backup on the same computer may be lost with it. The backup contains card PINs and other sensitive data, so restrict access and protect it appropriately.
 
 To restore in the installed app, choose **Restore backup**, select a `.sqlite` backup, and confirm the warning. Restore replaces the current data and clears unuploaded files when the app restarts. The app validates the backup and saves a safety copy of the current data in `restore-safety-backups` within the app-data directory; its location is shown after restoration. Keep this copy secure: it is on the same computer and does not protect against device failure. The app only accepts backups with the same database schema as the current app; incompatible or corrupt files are rejected. Cancelling leaves the current data unchanged.
+
+On the Home page, **Reset all data** deletes all cards, sales, orders, and suppliers after confirmation. The app first creates and verifies a safety backup in `reset-safety-backups` in the app-data directory; if backup or verification fails, nothing is deleted. The app shows the backup location and reloads, clearing unuploaded files. Existing backup files and automatic-backup settings are kept, and new identifiers continue from their previous sequences. The safety backup contains full PINs and stays on the same computer; protect it and copy it elsewhere if needed. Use **Restore backup** to recover it.
 
 ## 9. Current search limitations
 

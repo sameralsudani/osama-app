@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getImportOrders, removeUploadedCategory } from './import-queue.js';
+import { getImportOrders, removeUploadedCategory, withMissingExpirationDate } from './import-queue.js';
 
 test('groups each category across files and keeps its batch and source files', () => {
   const files = [
@@ -26,4 +26,26 @@ test('removing an uploaded category retains other categories and file errors', (
   assert.deepEqual(remaining.map((file) => file.id), [1, 3]);
   assert.deepEqual(remaining[0].cards, [{ category: 'EV10' }]);
   assert.equal(remaining[1].errorMessage, 'Invalid file');
+});
+
+test('marks grouped orders containing pasted cards for supplier validation', () => {
+  const files = [
+    { id: 1, kind: 'text', file: { name: 'one.txt' }, cards: [{ category: 'EV5' }, { category: 'EV10' }] },
+    { id: 2, kind: 'paste', file: { name: 'Pasted content' }, cards: [{ category: 'EV5' }] },
+  ];
+  const orders = getImportOrders(files, new Map());
+  assert.equal(orders.find((order) => order.category === 'EV5').hasPastedContent, true);
+  assert.equal(orders.find((order) => order.category === 'EV10').hasPastedContent, false);
+  assert.equal(getImportOrders(removeUploadedCategory(files, 'EV5'), new Map())[0].hasPastedContent, false);
+});
+
+test('requires a valid fallback date only for cards missing expiration', () => {
+  const cards = [{ expiresOn: '2029-01-02' }, { expiresOn: '' }];
+  assert.throws(() => withMissingExpirationDate(cards, ''), /expiration date/);
+  assert.throws(() => withMissingExpirationDate(cards, '2028-02-30'), /expiration date/);
+  assert.deepEqual(withMissingExpirationDate(cards, '2028-02-29'), [
+    { expiresOn: '2029-01-02' }, { expiresOn: '2028-02-29' },
+  ]);
+  assert.deepEqual(cards, [{ expiresOn: '2029-01-02' }, { expiresOn: '' }]);
+  assert.deepEqual(withMissingExpirationDate([cards[0]], ''), [cards[0]]);
 });

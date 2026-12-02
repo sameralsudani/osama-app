@@ -2,7 +2,7 @@ const { app, BrowserWindow, dialog, ipcMain } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createDatabase } = require('./database.cjs');
-const { createBackup, restoreBackup } = require('./backup.cjs');
+const { createBackup, createVerifiedBackup, restoreBackup } = require('./backup.cjs');
 const { createAutomaticBackupManager } = require('./automatic-backup.cjs');
 const { buildCardPdfHtml } = require('./card-pdf.cjs');
 
@@ -10,6 +10,7 @@ let mainWindow;
 let database;
 let backupInProgress = false;
 let restoreInProgress = false;
+let resetInProgress = false;
 let activeOperations = 0;
 let automaticBackup;
 let automaticBackupTimer;
@@ -22,7 +23,7 @@ function publishAutomaticBackupStatus() {
 }
 
 async function runAutomaticBackup() {
-  if (backupInProgress || restoreInProgress || activeOperations || Date.now() < nextAutomaticAttempt) return;
+  if (backupInProgress || restoreInProgress || resetInProgress || activeOperations || Date.now() < nextAutomaticAttempt) return;
   backupInProgress = true;
   try {
     const operation = automaticBackup.run();
@@ -35,6 +36,25 @@ async function runAutomaticBackup() {
   } finally {
     backupInProgress = false;
     publishAutomaticBackupStatus();
+  }
+}
+
+async function withCardDocument({ title, sale, cards, language }, action) {
+  if (!Array.isArray(cards) || !cards.length) throw new Error('There are no cards to export.');
+  const html = buildCardPdfHtml({ title, sale, cards, language });
+  const printWindow = new BrowserWindow({
+    show: false,
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  try {
+    await printWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    const hasOverflow = await printWindow.webContents.executeJavaScript(
+      `Array.from(document.querySelectorAll('.receipt')).some((receipt) => receipt.scrollHeight > receipt.clientHeight || receipt.scrollWidth > receipt.clientWidth)`
+    );
+    if (hasOverflow) throw new Error('Card details are too long to fit on a receipt-sized PDF page.');
+    return await action(printWindow);
+  } finally {
+    printWindow.destroy();
   }
 }
 
@@ -62,7 +82,7 @@ function createWindow() {
   });
 
   mainWindow.on('close', (event) => {
-    if (restoreInProgress || backupInProgress) event.preventDefault();
+    if (restoreInProgress || resetInProgress || backupInProgress) event.preventDefault();
   });
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   if (app.isPackaged) {
@@ -75,6 +95,7 @@ function createWindow() {
 function registerHandlers() {
   const handle = (channel, handler) => ipcMain.handle(channel, async (...args) => {
     if (restoreInProgress) throw new Error('A database restore is in progress.');
+    if (resetInProgress) throw new Error('A database reset is in progress.');
     activeOperations += 1;
     try {
       return await handler(...args);
@@ -150,6 +171,7 @@ function registerHandlers() {
 
   ipcMain.handle('database:restore', async (_event, language) => {
     if (restoreInProgress) throw new Error('A database restore is already in progress.');
+    if (resetInProgress) throw new Error('A database reset is in progress.');
     if (backupInProgress) throw new Error('Wait for the current database backup to finish.');
     if (activeOperations) throw new Error('Wait for the current operation to finish before restoring.');
     if (!['ar', 'en'].includes(language)) throw new Error('Invalid application language.');
@@ -217,6 +239,61 @@ function registerHandlers() {
     }
   });
 
+  ipcMain.handle('database:reset', async (_event, language) => {
+    if (resetInProgress) throw new Error('A database reset is already in progress.');
+    if (restoreInProgress) throw new Error('A database restore is in progress.');
+    if (backupInProgress) throw new Error('Wait for the current database backup to finish.');
+    if (activeOperations) throw new Error('Wait for the current operation to finish before resetting.');
+    if (!['ar', 'en'].includes(language)) throw new Error('Invalid application language.');
+    resetInProgress = true;
+    const english = language === 'en';
+    try {
+      const confirmation = await dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        title: english ? 'Reset all data' : 'إعادة تعيين جميع البيانات',
+        message: english ? 'Delete all cards, sales, orders, and suppliers?' : 'هل تريد حذف جميع البطاقات والمبيعات والطلبات والموردين؟',
+        detail: english
+          ? 'This removes all current data. A verified safety backup will be saved first. Automatic backup settings and existing backups will be kept, and identifiers will continue from their current numbers. The app will reload and any unuploaded files will be cleared.'
+          : 'سيُحذف كل البيانات الحالية. ستُحفظ نسخة أمان متحقق منها أولًا. ستبقى إعدادات النسخ التلقائي والنسخ الموجودة، وستستمر المعرّفات بأرقام جديدة. ستُعاد تحميل واجهة التطبيق وستُزال الملفات التي لم تُرفع.',
+        buttons: english ? ['Cancel', 'Reset data and reload'] : ['إلغاء', 'إعادة التعيين وإعادة التحميل'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (confirmation.response !== 1) return { canceled: true };
+      const databasePath = path.join(app.getPath('userData'), 'cards.sqlite');
+      const safetyPath = await createVerifiedBackup(database, databasePath, path.join(app.getPath('userData'), 'reset-safety-backups'));
+      try {
+        database.resetData();
+      } catch (error) {
+        throw new Error(`Reset failed. The safety backup is saved at ${safetyPath}: ${error.message}`, { cause: error });
+      }
+      const completionDetail = english ? `Safety backup of your previous data: ${safetyPath}` : `نسخة أمان من البيانات السابقة: ${safetyPath}`;
+      try {
+        await dialog.showMessageBox(mainWindow, {
+          type: 'info',
+          title: english ? 'Reset complete' : 'اكتملت إعادة التعيين',
+          message: english ? 'The data was reset. The app will reload.' : 'تمت إعادة تعيين البيانات. ستُعاد تحميل واجهة التطبيق.',
+          detail: completionDetail,
+          buttons: ['OK'],
+        });
+      } catch (error) {
+        console.error('Reset succeeded but the completion dialog failed:', error);
+        dialog.showErrorBox(english ? 'Reset complete' : 'اكتملت إعادة التعيين', completionDetail);
+      }
+      try {
+        mainWindow.reload();
+      } catch (error) {
+        console.error('Reset succeeded but the app could not reload:', error);
+        dialog.showErrorBox(english ? 'Restart required' : 'يلزم إعادة التشغيل',
+          (english ? 'Data was reset, but the app could not reload. Close and reopen it.\n' : 'تمت إعادة تعيين البيانات، لكن تعذرت إعادة تحميل التطبيق. أغلق التطبيق وافتحه مجددًا.\n') + completionDetail);
+      }
+      return { canceled: false };
+    } finally {
+      resetInProgress = false;
+    }
+  });
+
   handle('files:save', async (_event, { fileName, extension, data }) => {
     const result = await dialog.showSaveDialog(mainWindow, {
       defaultPath: path.basename(fileName),
@@ -231,8 +308,10 @@ function registerHandlers() {
     if (!Array.isArray(cards) || !cards.length) {
       throw new Error('There are no cards to export.');
     }
-
-    const html = buildCardPdfHtml({ title, sale, cards, language });
+    if (typeof cards[0].category !== 'string' || !cards[0].category.trim() ||
+        cards.some((card) => card.category !== cards[0].category)) {
+      throw new Error('Select cards from only one category.');
+    }
 
     const result = await dialog.showSaveDialog(mainWindow, {
       defaultPath: path.basename(fileName),
@@ -240,16 +319,7 @@ function registerHandlers() {
     });
     if (result.canceled || !result.filePath) return { canceled: true };
 
-    const pdfWindow = new BrowserWindow({
-      show: false,
-      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
-    });
-    try {
-      await pdfWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-      const hasOverflow = await pdfWindow.webContents.executeJavaScript(
-        `Array.from(document.querySelectorAll('.receipt')).some((receipt) => receipt.scrollHeight > receipt.clientHeight || receipt.scrollWidth > receipt.clientWidth)`
-      );
-      if (hasOverflow) throw new Error('Card details are too long to fit on a receipt-sized PDF page.');
+    await withCardDocument({ title, sale, cards, language }, async (pdfWindow) => {
       const buffer = await pdfWindow.webContents.printToPDF({
         printBackground: true,
         pageSize: { width: 53000, height: 100000 },
@@ -257,10 +327,40 @@ function registerHandlers() {
         preferCSSPageSize: true,
       });
       await fs.writeFile(result.filePath, buffer);
-    } finally {
-      pdfWindow.destroy();
-    }
+    });
     return { canceled: false, filePath: result.filePath };
+  });
+
+  handle('sales:print', async (_event, saleId, language, category) => {
+    if (!Number.isSafeInteger(saleId) || saleId < 1) throw new Error('Invalid sale ID.');
+    if (!['ar', 'en'].includes(language)) throw new Error('Invalid application language.');
+    const details = database.getSaleCards(saleId);
+    if (!details?.sale?.fileNumber) throw new Error('Sale with a Print ID was not found.');
+    const { sale } = details;
+    if (category !== undefined && (typeof category !== 'string' || !category.trim())) {
+      throw new Error('Select a category from this sale.');
+    }
+    const cards = category === undefined ? details.cards : details.cards.filter((card) => card.category === category);
+    if (!cards.length) throw new Error('Select a category from this sale.');
+    if (typeof cards[0].category !== 'string' || !cards[0].category.trim() ||
+        cards.some((card) => card.category !== cards[0].category)) {
+      throw new Error('Select cards from only one category.');
+    }
+    const title = language === 'en'
+      ? `Cards for ${sale.company} — ${sale.fileNumber}`
+      : `بطاقات ${sale.company} — ${sale.fileNumber}`;
+    return withCardDocument({ title, sale, cards, language }, (printWindow) => new Promise((resolve, reject) => {
+      printWindow.webContents.print({
+        silent: false,
+        printBackground: true,
+        pageSize: { width: 53000, height: 100000 },
+        margins: { marginType: 'none' },
+      }, (success, reason) => {
+        if (success) resolve({ canceled: false });
+        else if (reason === 'Print job canceled') resolve({ canceled: true });
+        else reject(new Error(reason || 'Printing failed.'));
+      });
+    }));
   });
 }
 
@@ -297,7 +397,7 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 app.on('before-quit', (event) => {
-  if (restoreInProgress || backupInProgress) {
+  if (restoreInProgress || resetInProgress || backupInProgress) {
     event.preventDefault();
     return;
   }

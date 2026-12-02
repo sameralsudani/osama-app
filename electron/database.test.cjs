@@ -4,19 +4,71 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { createDatabase } = require('./database.cjs');
-const { createBackup, restoreBackup } = require('./backup.cjs');
+const { createBackup, createVerifiedBackup, restoreBackup } = require('./backup.cjs');
 const Database = require('better-sqlite3');
 
 function withDatabase(run) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'card-inventory-'));
-  const database = createDatabase(path.join(directory, 'test.sqlite'));
+  const databasePath = path.join(directory, 'test.sqlite');
+  const database = createDatabase(databasePath);
   try {
-    run(database);
+    run(database, databasePath);
   } finally {
     database.close();
     fs.rmSync(directory, { recursive: true, force: true });
   }
 }
+
+function addLegacySaleCard(databasePath, saleId, cardId) {
+  const connection = new Database(databasePath);
+  try {
+    connection.transaction(() => {
+      connection.prepare('INSERT INTO sale_cards (sale_id, card_id) VALUES (?, ?)').run(saleId, cardId);
+      connection.prepare("UPDATE cards SET status = 'sold', sale_id = ? WHERE id = ?").run(saleId, cardId);
+    })();
+  } finally {
+    connection.close();
+  }
+}
+
+test('reset deletes application data atomically while retaining identifier sequences', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'card-reset-'));
+  const databasePath = path.join(directory, 'cards.sqlite');
+  const database = createDatabase(databasePath);
+  let connection;
+  try {
+    const supplier = database.saveSupplier({ name: 'Supplier' });
+    const firstBatch = database.reserveBatchNumber();
+    database.importCards([
+      { serial: '12345678901', pin: '01234567890123', category: 'EV5' },
+      { serial: '12345678902', pin: '01234567890124', category: 'EV5' },
+    ], { supplierId: supplier.id, batch: firstBatch });
+    const sale = database.recordSale({ cardIds: [1], company: 'Buyer', saleDate: '2026-12-01' });
+    connection = new Database(databasePath);
+    connection.exec("CREATE TRIGGER prevent_sale_deletion BEFORE DELETE ON sales BEGIN SELECT RAISE(ABORT, 'reset blocked'); END");
+    assert.throws(() => database.resetData(), /reset blocked/);
+    assert.equal(database.getDashboard().total, 2);
+    assert.equal(database.getSaleCards(sale.id).cards.length, 1);
+    assert.equal(database.listOrders().length, 1);
+    connection.exec('DROP TRIGGER prevent_sale_deletion');
+    database.resetData();
+    assert.equal(database.getDashboard().total, 0);
+    assert.equal(database.listSales().length, 0);
+    assert.equal(database.listOrders().length, 0);
+    assert.equal(database.listSuppliers().length, 0);
+    assert.ok(database.reserveBatchNumber() > firstBatch);
+    const nextSupplier = database.saveSupplier({ name: 'New supplier' });
+    assert.ok(nextSupplier.id > supplier.id);
+    database.importCards([{ serial: '12345678903', pin: '01234567890125', category: 'EV5' }]);
+    const newCard = database.listCards({}).cards[0];
+    assert.ok(newCard.id > 2);
+    assert.ok(database.recordSale({ cardIds: [newCard.id], company: 'Buyer', saleDate: '2026-12-01' }).id > sale.id);
+  } finally {
+    connection?.close();
+    database.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 test('backs up a live WAL database with cards, suppliers, orders and sales', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'card-backup-'));
@@ -62,6 +114,28 @@ test('backup failure removes only the incomplete snapshot and reports the error'
     assert.equal(fs.readFileSync(original, 'utf8'), 'keep');
     await assert.rejects(createBackup({ backup: async () => {} }, path.join(directory, 'missing')), /ENOENT/);
   } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('a safety backup must pass verification before reset can proceed', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'card-reset-verify-'));
+  const databasePath = path.join(directory, 'cards.sqlite');
+  const database = createDatabase(databasePath);
+  try {
+    database.importCards([{ serial: '12345678901', pin: '01234567890123', category: 'EV5' }]);
+    const invalid = { backup: async (destination) => { fs.writeFileSync(destination, 'not a database'); } };
+    await assert.rejects(createVerifiedBackup(invalid, databasePath, path.join(directory, 'safety')), /could not be verified/);
+    assert.equal(database.getDashboard().total, 1);
+    const valid = await createVerifiedBackup(database, databasePath, path.join(directory, 'safety'));
+    const snapshot = new Database(valid, { readonly: true });
+    try {
+      assert.equal(snapshot.prepare('SELECT COUNT(*) AS count FROM cards').get().count, 1);
+    } finally {
+      snapshot.close();
+    }
+  } finally {
+    database.close();
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
@@ -329,6 +403,9 @@ test('deleting an order removes only its linked cards and persists across restar
     ], { supplierId: supplier.id, batch: 'BATCH-1' });
     const order = database.listOrders().find((item) => item.category === 'EV1');
     assert.equal(order.linkedCardCount, 2);
+    const sale = database.recordSale({ cardIds: [1], company: 'Buyer', saleDate: '2026-12-01' });
+    addLegacySaleCard(databasePath, sale.id, 3);
+    database.returnCard(1);
     assert.deepEqual(database.deleteOrder(order.id, order.linkedCardCount), { deletedCards: 2 });
     assert.equal(database.getDashboard().total, 1);
     assert.equal(database.listOrders().length, 1);
@@ -337,6 +414,8 @@ test('deleting an order removes only its linked cards and persists across restar
     database = createDatabase(databasePath);
     assert.equal(database.listOrders().length, 1);
     assert.equal(database.listCards().cards[0].serial, '12345678903');
+    assert.deepEqual(database.getSaleCards(sale.id).cards.map((card) => card.id), [3]);
+    assert.equal(database.listSales()[0].count, 1);
     assert.throws(() => database.deleteOrder(order.id, 2), /not found/);
   } finally {
     database.close();
@@ -344,23 +423,32 @@ test('deleting an order removes only its linked cards and persists across restar
   }
 });
 
-test('order deletion rejects changed counts and cards with current or past sales', () => {
-  withDatabase((database) => {
+test('order deletion requires all sold cards to be returned and removes their past sale entries', () => {
+  withDatabase((database, databasePath) => {
     database.importCards([
       { serial: '12345678901', pin: '01234567890123', category: 'EV1' },
       { serial: '12345678902', pin: '01234567890123', category: 'EV1' },
+      { serial: '12345678903', pin: '01234567890123', category: 'EV2' },
     ]);
-    const order = database.listOrders()[0];
+    const order = database.listOrders().find((item) => item.category === 'EV1');
     assert.throws(() => database.deleteOrder(order.id, 1), /cards changed/);
     assert.throws(() => database.deleteOrder(order.id, undefined), /Review the order/);
-    database.recordSale({ cardIds: [1], company: 'Buyer', saleDate: '2026-12-01' });
-    assert.throws(() => database.deleteOrder(order.id, 2), /sales history/);
+    const sale = database.recordSale({ cardIds: [1, 2], company: 'Buyer', saleDate: '2026-12-01' });
+    addLegacySaleCard(databasePath, sale.id, 3);
+    assert.throws(() => database.deleteOrder(order.id, 2), /sold cards/);
     database.returnCard(1);
-    assert.throws(() => database.deleteOrder(order.id, 2), /sales history/);
-    assert.equal(database.getDashboard().total, 2);
+    assert.throws(() => database.deleteOrder(order.id, 2), /sold cards/);
+    const resale = database.recordSale({ cardIds: [1], company: 'Other buyer', saleDate: '2026-12-02' });
+    database.returnCard(1);
+    database.returnCard(2);
+    assert.deepEqual(database.deleteOrder(order.id, 2), { deletedCards: 2 });
+    assert.equal(database.getDashboard().total, 1);
     assert.equal(database.listOrders().length, 1);
-    assert.equal(database.listSales()[0].count, 1);
-    assert.equal(database.getSaleCards(database.listSales()[0].id).cards[0].status, 'returned');
+    assert.deepEqual(database.getSaleCards(sale.id).cards.map((card) => card.id), [3]);
+    assert.deepEqual(database.getSaleCards(resale.id).cards, []);
+    assert.equal(database.listSales().find((item) => item.id === sale.id).count, 1);
+    assert.equal(database.listSales().find((item) => item.id === resale.id).count, 0);
+    assert.equal(database.getCardsByIds([3])[0].status, 'sold');
   });
 });
 
@@ -386,12 +474,15 @@ test('order deletion rolls back linked card removal if deleting the order fails'
   try {
     database.importCards([{ serial: '12345678901', pin: '01234567890123', category: 'EV1' }]);
     const order = database.listOrders()[0];
+    const sale = database.recordSale({ cardIds: [1], company: 'Buyer', saleDate: '2026-12-01' });
+    database.returnCard(1);
     const connection = new Database(databasePath);
     connection.exec("CREATE TRIGGER reject_order_deletion BEFORE DELETE ON supplier_orders BEGIN SELECT RAISE(ABORT, 'Deletion blocked'); END");
     connection.close();
     assert.throws(() => database.deleteOrder(order.id, 1), /Deletion blocked/);
     assert.equal(database.getDashboard().total, 1);
     assert.equal(database.listOrders()[0].id, order.id);
+    assert.equal(database.getSaleCards(sale.id).cards[0].status, 'returned');
   } finally {
     database.close();
     fs.rmSync(directory, { recursive: true, force: true });
@@ -570,7 +661,7 @@ test('records card sales atomically and allows searches by card and print ID', (
   withDatabase((database) => {
     const inserted = database.importCards([
       { serial: '12345678901', pin: '01234567890123', category: 'EV1' },
-      { serial: '12345678902', pin: '11234567890123', category: 'EV2' },
+      { serial: '12345678902', pin: '11234567890123', category: 'EV1' },
     ]);
     assert.equal(inserted.inserted, 2);
     assert.deepEqual(database.listSales(), []);
@@ -594,6 +685,20 @@ test('records card sales atomically and allows searches by card and print ID', (
       /already been sold/
     );
     assert.equal(database.getDashboard().sold, 2);
+  });
+});
+
+test('new sales reject mixed categories without changing inventory', () => {
+  withDatabase((database) => {
+    database.importCards([
+      { serial: '12345678901', pin: '01234567890123', category: 'EV1' },
+      { serial: '12345678902', pin: '01234567890123', category: 'EV2' },
+    ]);
+    for (const exportFormat of [null, 'txt', 'pdf']) {
+      assert.throws(() => database.recordSale({ cardIds: [1, 2], company: 'Buyer', saleDate: '2026-12-01', exportFormat }), /only one category/);
+    }
+    assert.equal(database.listSales().length, 0);
+    assert.ok(database.getCardsByIds([1, 2]).every((card) => card.status === 'available'));
   });
 });
 
@@ -738,6 +843,30 @@ test('Print ID ranges use date then sequence and only current sales, not histori
   });
 });
 
+test('a single Print ID returns all currently sold cards across pages and rejects a stale preview', () => {
+  withDatabase((database) => {
+    database.importCards(Array.from({ length: 32 }, (_, index) => ({
+      serial: String(12345678000 + index), pin: '01234567890123', category: 'EV1',
+    })));
+    const sale = database.recordSale({ cardIds: Array.from({ length: 31 }, (_, index) => index + 1), company: 'Buyer', saleDate: '2026-12-01' });
+    database.returnCard(1);
+    database.recordSale({ cardIds: [1, 32], company: 'Other buyer', saleDate: '2026-12-02' });
+    const range = { type: 'printId', from: sale.fileNumber, to: sale.fileNumber };
+    const preview = database.listCards({ returnRange: range, limit: 10 });
+    assert.equal(preview.cards.length, 10);
+    assert.equal(preview.returnMatches.length, 30);
+    assert.ok(preview.returnMatches.every((card) => card.saleId === sale.id));
+    database.returnCard(2);
+    assert.throws(() => database.returnCardsByRange({ range, matches: preview.returnMatches }), /changed.*Preview/);
+    assert.equal(database.getCardsByIds([3])[0].status, 'sold');
+    const refreshed = database.listCards({ returnRange: range, limit: 10 });
+    assert.deepEqual(database.returnCardsByRange({ range, matches: refreshed.returnMatches }), { count: 29 });
+    assert.equal(database.listCards({ returnRange: range }).total, 0);
+    assert.equal(database.getCardsByIds([1, 32]).filter((card) => card.status === 'sold').length, 2);
+    assert.equal(database.getSaleCards(sale.id).cards.length, 31);
+  });
+});
+
 test('range return rejects a changed preview even when the same cards have been resold', () => {
   withDatabase((database) => {
     database.importCards([
@@ -818,7 +947,7 @@ test('bulk returns reject invalid selections and roll back the entire return if 
 });
 
 test('returns sold cards without losing sale membership after resale', () => {
-      withDatabase((database) => {
+      withDatabase((database, databasePath) => {
         database.importCards([
           { serial: '12345678901', pin: '01234567890123', category: 'EV1' },
           { serial: '12345678902', pin: '11234567890123', category: 'EV2' },
@@ -826,7 +955,8 @@ test('returns sold cards without losing sale membership after resale', () => {
         assert.throws(() => database.returnCard(1), /Only sold cards/);
         assert.throws(() => database.returnCard(999), /Card not found/);
         assert.throws(() => database.returnCard('1'), /Invalid card ID/);
-        const sale = database.recordSale({ cardIds: [1, 2], company: 'Original buyer', saleDate: '2026-11-30' });
+        const sale = database.recordSale({ cardIds: [1], company: 'Original buyer', saleDate: '2026-11-30' });
+        addLegacySaleCard(databasePath, sale.id, 2);
         database.returnCard(1);
         assert.throws(() => database.returnCard(1), /Only sold cards/);
         assert.equal(database.getCardsByIds([1])[0].status, 'available');
@@ -835,10 +965,13 @@ test('returns sold cards without losing sale membership after resale', () => {
         assert.equal(database.listSales()[0].count, 2);
         const returned = database.getSaleCards(sale.id).cards.find((card) => card.id === 1);
         assert.equal(returned.status, 'returned');
+        assert.equal(returned.printId, sale.fileNumber);
         assert.ok(returned.returnedAt);
         const nextSale = database.recordSale({ cardIds: [1], company: 'Next buyer', saleDate: '2026-12-01' });
         assert.equal(database.getSaleCards(sale.id).cards.find((card) => card.id === 1).status, 'returned');
         assert.equal(database.getSaleCards(nextSale.id).cards[0].status, 'sold');
+        assert.equal(database.getSaleCards(sale.id).cards.find((card) => card.id === 1).printId, sale.fileNumber);
+        assert.equal(database.getSaleCards(nextSale.id).cards[0].printId, nextSale.fileNumber);
         assert.equal(database.listCards({ query: sale.fileNumber }).total, 2);
       });
     });

@@ -70,6 +70,24 @@ async function createBackup(database, directory) {
   return destination;
 }
 
+async function createVerifiedBackup(database, databasePath, directory) {
+  await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+  const backupPath = await createBackup(database, directory);
+  let backup;
+  let current;
+  try {
+    backup = new Database(backupPath, { readonly: true, fileMustExist: true });
+    current = new Database(databasePath, { readonly: true, fileMustExist: true });
+    validateBackup(backup, current);
+  } catch (error) {
+    throw new Error(`Safety backup could not be verified at ${backupPath}: ${error.message}`, { cause: error });
+  } finally {
+    backup?.close();
+    current?.close();
+  }
+  return backupPath;
+}
+
 async function restoreBackup(database, databasePath, selectedPath, safetyDirectory) {
   if (await fs.realpath(databasePath) === await fs.realpath(selectedPath)) {
     throw new Error('Select a backup file, not the current database.');
@@ -121,4 +139,4 @@ async function restoreBackup(database, databasePath, selectedPath, safetyDirecto
   return result;
 }
 
-module.exports = { createBackup, restoreBackup };
+module.exports = { createBackup, createVerifiedBackup, restoreBackup };

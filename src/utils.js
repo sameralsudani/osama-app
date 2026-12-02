@@ -1,6 +1,7 @@
 /* eslint-disable no-loop-func */
 /* eslint-disable no-undef */
 import * as XLSX from 'xlsx';
+import categoryTags from '../electron/assets/category-tags.json' with { type: 'json' };
 
 export const maskPin = (pin) => {
   const value = String(pin ?? '');
@@ -209,57 +210,29 @@ export const getInitialState = () => {
   };
 };
 
-export const getCategoryTag = (category) => {
-  if (category === 'EV7C') {
-    return '750IQD';
-  } else if (category === 'EV1') {
-    return '1000IQD';
-  } else if (category === 'EV2') {
-    return '2000IQD';
-  } else if (category === 'EV3') {
-    return '3000IQD';
-  } else if (category === 'EV5') {
-    return '5000IQD';
-  } else if (category === 'EVD1') {
-    return '5GB';
-  } else if (category === 'EV6') {
-    return '6000IQD';
-  } else if (category === 'EV10') {
-    return '10000IQD';
-  } else if (category === 'EVD2') {
-    return '10GB';
-  } else if (category === 'EV15') {
-    return '15000IQD';
-  } else if (category === 'EV18') {
-    return '18000IQD';
-  } else if (category === 'EV25') {
-    return '25000IQD';
-  } else if (category === 'EV35') {
-    return '35000IQD';
-  } else if (category === 'EV40') {
-    return '40000IQD';
-  } else if (category === 'EV50') {
-    return '50000IQD';
-  } else if (category === 'EV1H') {
-    return '100000IQD';
-  } else if (category === 'EV5C') {
-    return '500IQD';
-  } else if (category === 'EV7C') {
-    return '750IQD';
-  } else if (category === 'EB6') {
-    return 'Max6000';
-  } else if (category === 'EB12') {
-    return 'Max120000';
-  } else if (category === 'EB25') {
-    return 'Max25000';
-  } else if (category === 'EB35') {
-    return 'Max35000';
-  } else if (category === 'EB55') {
-    return 'Max55000';
-  } else if (category === 'EVU5') {
-    return 'Internet_premium_free50k';
-  }
-};
+export const getCategoryTag = (category) =>
+  Object.hasOwn(categoryTags, category) ? categoryTags[category] : undefined;
+
+export const filePart = (value) =>
+  String(value || '').trim().replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, '_') || 'cards';
+
+export const hasSingleCardCategory = (cards) =>
+  cards.length > 0 && typeof cards[0].category === 'string' && cards[0].category.trim() !== '' &&
+  cards.every((card) => card.category === cards[0].category);
+
+export function txtFileName(cards, company, saleDate) {
+  const categories = [...new Set(cards.map((card) => card.category))];
+  return [filePart(company), ...categories.map(filePart), cards.length, filePart(saleDate)].join('_') + '.txt';
+}
+
+export function pdfFileName(cards, company, date = new Date()) {
+  const categories = [...new Set(cards.map((card) => getCategoryTag(card.category) || card.category))];
+  const stamp = [
+    date.getFullYear(), date.getMonth() + 1, date.getDate(),
+    date.getHours(), date.getMinutes(), date.getSeconds(),
+  ].map((part, index) => index ? String(part).padStart(2, '0') : String(part)).join('_');
+  return [filePart(company), cards.length, ...categories.map(filePart), stamp].join('_') + '.pdf';
+}
 
 const normalizeVoucherCategory = (value) => {
   const normalized = String(value || '').trim().toUpperCase();
@@ -317,7 +290,7 @@ const normalizeVoucherCategory = (value) => {
   return null;
 };
 
-const parseSerialVoucherRows = (rows, pinLength) => {
+const parseSerialVoucherRows = (rows, pinLength, selectedCategory = '') => {
   const resolveCategoryFromText = (value) => normalizeVoucherCategory(value);
 
   return rows
@@ -332,18 +305,18 @@ const parseSerialVoucherRows = (rows, pinLength) => {
       const expirationDate = row.match(
         /Expiry\s*Date\s*:\s*([0-9]{4}-[0-9]{2}-[0-9]{2})/i
       )?.[1] || row.match(/([0-9]{4}-[0-9]{2}-[0-9]{2})/i)?.[1];
-      const category = resolveCategoryFromText(row);
+      const category = selectedCategory || resolveCategoryFromText(row);
 
-      if (!serial || !pin || !expirationDate || !category) {
+      if (!serial || !pin || !category) {
         return null;
       }
 
-      return `${serial},${pin},${expirationDate},${category}`;
+      return `${serial},${pin},${expirationDate || ''},${category}`;
     })
     .filter(Boolean);
 };
 
-const parseStructuredVoucherRows = (rows, pinLength) => {
+const parseStructuredVoucherRows = (rows, pinLength, selectedCategory = '') => {
   const resolveCategoryFromText = (value) => normalizeVoucherCategory(value);
 
   const normalizeHeader = (header) =>
@@ -357,9 +330,8 @@ const parseStructuredVoucherRows = (rows, pinLength) => {
   const productIndex = findIndex(['productsku', 'product', 'category', 'productcode']);
   const denominationIndex = findIndex(['denomination', 'amount', 'value']);
 
-  const hasHeaders = [serialIndex, pinIndex, expiryIndex, productIndex].every(
-    (index) => index !== undefined
-  );
+  const hasHeaders = serialIndex !== undefined && pinIndex !== undefined &&
+    (productIndex !== undefined || denominationIndex !== undefined);
 
   const parseRow = (row) => {
     let serial;
@@ -375,7 +347,7 @@ const parseStructuredVoucherRows = (rows, pinLength) => {
     } else {
       const values = row.map((value) => String(value || '').trim());
       serial = values.find((value) => /^\d{10,11}$/.test(value));
-      pin = values.find((value) => /^\d{13,15}$/.test(value) && value !== serial);
+      pin = values.find((value) => /^\d{13,18}$/.test(value) && value !== serial);
       expirationDate = values.find((value) => /^\d{4}-\d{2}-\d{2}/.test(value))?.slice(0, 10);
       productSku =
         values.find((value) => /^(EV|EB)\d+K?$/.test(value.toUpperCase()))?.toUpperCase() ||
@@ -385,7 +357,7 @@ const parseStructuredVoucherRows = (rows, pinLength) => {
 
     const normalizedProductSku = productSku?.replace(/K$/, '');
     const category =
-      resolveCategoryFromText(productSku) ||
+      selectedCategory || resolveCategoryFromText(productSku) ||
       (hasHeaders
         ? resolveCategoryFromText(
             denominationIndex >= 0 ? row[denominationIndex] : null
@@ -395,17 +367,16 @@ const parseStructuredVoucherRows = (rows, pinLength) => {
         ? normalizedProductSku
         : null);
 
-    if (/^\d+$/.test(pin) && !pin.startsWith('0') && pin.length === pinLength - 1) {
+    if (!selectedCategory && expirationDate && /^\d+$/.test(pin) && !pin.startsWith('0') && pin.length === pinLength - 1) {
       pin = pin.padStart(pinLength, '0');
     }
 
     if (
       /^\d{10,11}$/.test(String(serial || '')) &&
       new RegExp(`^\\d{${pinLength}}$`).test(String(pin || '')) &&
-      expirationDate &&
       category
     ) {
-      return `${serial},${pin},${expirationDate},${category}`;
+      return `${serial},${pin},${expirationDate || ''},${category}`;
     }
 
     return null;
@@ -414,7 +385,7 @@ const parseStructuredVoucherRows = (rows, pinLength) => {
   return rows.slice(hasHeaders ? 1 : 0).map(parseRow).filter(Boolean);
 };
 
-const parseSmsExportRows = (rows, pinLength) => {
+const parseSmsExportRows = (rows, pinLength, selectedCategory = '') => {
   const categoryMap = {
     E100K: 'EV1H',
     E10K: 'EV10',
@@ -444,12 +415,12 @@ const parseSmsExportRows = (rows, pinLength) => {
         /(E100K|E10K|E5K|E25K|E40K|E50K|E15K)/i
       )?.[1];
 
-      if (!voucherMatch || !categoryCode) {
+      if (!voucherMatch || (!categoryCode && !selectedCategory)) {
         return null;
       }
 
       const [, pin, serial] = voucherMatch;
-      return `${serial},${pin},${expirationDate || ''},${categoryMap[categoryCode.toUpperCase()]}`;
+      return `${serial},${pin},${expirationDate || ''},${selectedCategory || categoryMap[categoryCode.toUpperCase()]}`;
     })
     .filter(Boolean);
 };
@@ -1613,7 +1584,7 @@ export const parseUploadedSheet = (sheet) => {
   };
 };
 
-export const parseUploadedTextFile = (text, fileName = '') => {
+export const parseUploadedTextFile = (text, fileName = '', selectedCategory = '') => {
   const rows = String(text || '')
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -1628,7 +1599,7 @@ export const parseUploadedTextFile = (text, fileName = '') => {
 
   for (const pinLength of [13, 14, 15, 16, 17, 18]) {
     candidateEntries.push(
-      ...parseStructuredVoucherRows(rows, pinLength).map((entry) => ({
+      ...parseStructuredVoucherRows(rows, pinLength, selectedCategory).map((entry) => ({
         entry,
         pinLength,
       }))
@@ -1636,11 +1607,11 @@ export const parseUploadedTextFile = (text, fileName = '') => {
 
     const textRows = rows.map((row) => row.join(' '));
     candidateEntries.push(
-      ...parseSerialVoucherRows(textRows, pinLength).map((entry) => ({
+      ...parseSerialVoucherRows(textRows, pinLength, selectedCategory).map((entry) => ({
         entry,
         pinLength,
       })),
-      ...parseSmsExportRows(textRows, pinLength).map((entry) => ({
+      ...parseSmsExportRows(textRows, pinLength, selectedCategory).map((entry) => ({
         entry,
         pinLength,
       }))
@@ -1658,7 +1629,7 @@ export const parseUploadedTextFile = (text, fileName = '') => {
         row.find((value) => /^\d{4}-\d{2}-\d{2}/.test(value))?.slice(0, 10) ||
         '';
       const category =
-        row
+        selectedCategory || row
           .filter((value) => !/^\d{10,18}$/.test(value))
           .map(normalizeVoucherCategory)
           .find(Boolean) ||
