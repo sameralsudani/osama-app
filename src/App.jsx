@@ -13,6 +13,7 @@ import {
   FiSearch,
   FiShoppingBag,
   FiTrash2,
+  FiTruck,
   FiUploadCloud,
   FiRotateCcw,
   FiX,
@@ -20,7 +21,7 @@ import {
 import * as XLSX from 'xlsx';
 import { getNextLanguage, localizeError, messages } from './i18n.js';
 import { getImportOrders, removeUploadedCategory } from './import-queue.js';
-import { parseUploadedSheet, parseUploadedTextFile } from './utils.js';
+import { cardExportRows, parseUploadedSheet, parseUploadedTextFile } from './utils.js';
 import './App.css';
 
 const today = () => {
@@ -34,6 +35,8 @@ const navigation = [
   { id: 'bulkSale', icon: FiShoppingBag },
   { id: 'bulkReturn', icon: FiRotateCcw },
   { id: 'import', icon: FiUploadCloud },
+  { id: 'orders', icon: FiFileText },
+  { id: 'suppliers', icon: FiTruck },
   { id: 'sales', icon: FiShoppingBag },
   { id: 'reports', icon: FiBarChart2 },
 ];
@@ -47,23 +50,6 @@ const encodeBase64 = (value) => {
   bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
   return btoa(binary);
 };
-const cardExportRows = (cards, sale = {}) => cards.map((card) => ({
-  SerialNumber: card.serial,
-  PIN: card.pin,
-  Denomination: card.category,
-  Currency: '',
-  ExpiryDate: card.expiresOn || '',
-  ProductSKU: card.category,
-  State: card.status,
-  OwnerId: '',
-  CardID: card.cardId,
-  Source: sale.source || card.source || '',
-  Company: sale.company || card.company || '',
-  FileNumber: sale.fileNumber || card.printId || '',
-  SaleDate: sale.saleDate || card.saleDate || '',
-  Batch: card.batch || '',
-}));
-
 function App() {
   const [language, setLanguage] = useState('ar');
   const t = messages[language];
@@ -73,6 +59,25 @@ function App() {
   const [totalCards, setTotalCards] = useState(0);
   const [dashboard, setDashboard] = useState({ total: 0, available: 0, sold: 0, soldToday: 0, categories: [] });
   const [sales, setSales] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [orderSearch, setOrderSearch] = useState('');
+  const [orderStatus, setOrderStatus] = useState('');
+  const [orderSupplier, setOrderSupplier] = useState('');
+  const [loadingOrders, setLoadingOrders] = useState(false);
+  const ordersRequest = useRef(0);
+  const [orderAction, setOrderAction] = useState(null);
+  const [orderActionError, setOrderActionError] = useState('');
+  const [orderFiles, setOrderFiles] = useState([]);
+  const [savingOrder, setSavingOrder] = useState(false);
+  const [suppliers, setSuppliers] = useState([]);
+  const [supplierSearch, setSupplierSearch] = useState('');
+  const [supplierStatus, setSupplierStatus] = useState('');
+  const [loadingSuppliers, setLoadingSuppliers] = useState(false);
+  const suppliersRequest = useRef(0);
+  const [supplierForm, setSupplierForm] = useState(null);
+  const [supplierToToggle, setSupplierToToggle] = useState(null);
+  const [supplierError, setSupplierError] = useState('');
+  const [savingSupplier, setSavingSupplier] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -89,7 +94,7 @@ function App() {
   const [notice, setNotice] = useState(null);
   const [importRows, setImportRows] = useState([]);
   const [importBatches, setImportBatches] = useState(() => new Map());
-  const [importMetadata, setImportMetadata] = useState({ supplier: '' });
+  const [importMetadata, setImportMetadata] = useState({ supplierId: '' });
   const nextImportRowId = useRef(0);
   const importOrders = useMemo(() => getImportOrders(importRows, importBatches), [importRows, importBatches]);
   const [saleDialogOpen, setSaleDialogOpen] = useState(false);
@@ -176,6 +181,53 @@ function App() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  const loadOrders = useCallback(async () => {
+    const requestId = ++ordersRequest.current;
+    setLoadingOrders(true);
+    try {
+      if (typeof window.cardApp?.listOrders !== 'function') throw new Error(t.ordersRestart);
+      const result = await window.cardApp.listOrders({
+        query: orderSearch, status: orderStatus, supplierId: orderSupplier ? Number(orderSupplier) : null,
+      });
+      if (requestId === ordersRequest.current) setOrders(result);
+    } catch (error) {
+      if (requestId !== ordersRequest.current) return;
+      console.error('Unable to load supplier orders', error);
+      setOrders([]);
+      setNotice({ type: 'error', text: t.orderFailed(localizeError(error, language)) });
+    } finally {
+      if (requestId === ordersRequest.current) setLoadingOrders(false);
+    }
+  }, [language, orderSearch, orderStatus, orderSupplier, t]);
+
+  useEffect(() => {
+    if (activePage === 'orders') loadOrders();
+  }, [activePage, loadOrders]);
+
+  const loadSuppliers = useCallback(async () => {
+    const requestId = ++suppliersRequest.current;
+    setLoadingSuppliers(true);
+    try {
+      if (typeof window.cardApp?.listSuppliers !== 'function') throw new Error(t.suppliersRestart);
+      const result = await window.cardApp.listSuppliers();
+      if (requestId !== suppliersRequest.current) return;
+      setSuppliers(result);
+      setImportMetadata((current) => current.supplierId && !result.some((supplier) =>
+        supplier.id === Number(current.supplierId) && supplier.active) ? { supplierId: '' } : current);
+    } catch (error) {
+      if (requestId !== suppliersRequest.current) return;
+      console.error('Unable to load suppliers', error);
+      setSuppliers([]);
+      setNotice({ type: 'error', text: t.suppliersLoadFailed(localizeError(error, language)) });
+    } finally {
+      if (requestId === suppliersRequest.current) setLoadingSuppliers(false);
+    }
+  }, [language, t]);
+
+  useEffect(() => {
+    if (['suppliers', 'import', 'orders'].includes(activePage)) loadSuppliers();
+  }, [activePage, loadSuppliers]);
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -296,8 +348,10 @@ function App() {
     setUploadingImportId(row.category);
     setNotice(null);
     try {
+      if (typeof window.cardApp.listSuppliers !== 'function') throw new Error(t.suppliersRestart);
       const result = await window.cardApp.importCards(row.cards, {
         ...importMetadata,
+        supplierId: importMetadata.supplierId ? Number(importMetadata.supplierId) : null,
         batch: row.batchNumber,
       });
       setImportRows((current) => removeUploadedCategory(current, row.category));
@@ -325,6 +379,114 @@ function App() {
     const categories = new Set(remaining.flatMap((row) => row.cards.map((card) => card.category)));
     setImportRows(remaining);
     setImportBatches((current) => new Map([...current].filter(([category]) => categories.has(category))));
+  };
+
+  const confirmOrderAction = async (event) => {
+    event.preventDefault();
+    if (savingOrder || !orderAction) return;
+    setSavingOrder(true);
+    setOrderActionError('');
+    try {
+      const { order, kind } = orderAction;
+      if (kind === 'fulfill') {
+        if (typeof window.cardApp.fulfillOrder !== 'function') throw new Error(t.ordersRestart);
+        const receivedCards = [];
+        for (const file of orderFiles) {
+          const parsed = await parseFile(file);
+          if (!parsed.length) throw new Error(t.noValidCardsInFile(file.name));
+          for (const card of parsed) receivedCards.push(card);
+        }
+        await window.cardApp.fulfillOrder(order.id, receivedCards);
+        setSelectedIds([]);
+        setOffset(0);
+        await loadData();
+      } else {
+        if (typeof window.cardApp.cancelOrder !== 'function') throw new Error(t.ordersRestart);
+        await window.cardApp.cancelOrder(order.id);
+      }
+      setOrderAction(null);
+      setOrderFiles([]);
+      await loadOrders();
+      flash('success', kind === 'fulfill' ? t.orderFulfilled(order.orderNumber) : t.orderCancelledMessage(order.orderNumber));
+    } catch (error) {
+      console.error('Unable to update supplier order', error);
+      setOrderActionError(t.orderFailed(localizeError(error, language)));
+    } finally {
+      setSavingOrder(false);
+    }
+  };
+
+  const openOrderAction = (order, kind) => {
+    setOrderFiles([]);
+    setOrderActionError('');
+    setOrderAction({ order, kind });
+  };
+
+  const openSupplierForm = (supplier = null) => {
+    setSupplierError('');
+    setSupplierForm(supplier
+      ? { id: supplier.id, name: supplier.name, contact: supplier.contact, notes: supplier.notes }
+      : { name: '', contact: '', notes: '' });
+  };
+
+  const submitSupplier = async (event) => {
+    event.preventDefault();
+    if (savingSupplier) return;
+    setSavingSupplier(true);
+    setSupplierError('');
+    try {
+      if (typeof window.cardApp.saveSupplier !== 'function') throw new Error(t.suppliersRestart);
+      await window.cardApp.saveSupplier(supplierForm);
+      setSupplierForm(null);
+      flash('success', t.supplierSaved);
+      await Promise.all([loadSuppliers(), loadData()]);
+    } catch (error) {
+      console.error('Unable to save supplier', error);
+      setSupplierError(t.supplierFailed(localizeError(error, language)));
+    } finally {
+      setSavingSupplier(false);
+    }
+  };
+
+  const confirmSupplierToggle = async (event) => {
+    event.preventDefault();
+    if (savingSupplier || !supplierToToggle) return;
+    setSavingSupplier(true);
+    setSupplierError('');
+    try {
+      if (typeof window.cardApp.setSupplierActive !== 'function') throw new Error(t.suppliersRestart);
+      await window.cardApp.setSupplierActive(supplierToToggle.id, !supplierToToggle.active);
+      setSupplierToToggle(null);
+      flash('success', t.supplierStatusSaved);
+      await loadSuppliers();
+    } catch (error) {
+      console.error('Unable to change supplier status', error);
+      setSupplierError(t.supplierFailed(localizeError(error, language)));
+    } finally {
+      setSavingSupplier(false);
+    }
+  };
+
+  const exportOrderSummary = async (order) => {
+    if (savingOrder) return;
+    setSavingOrder(true);
+    try {
+      const row = {
+        OrderID: order.orderNumber, Company: order.company, Category: order.category,
+        Quantity: order.quantity, OrderDate: order.orderDate, Status: order.status, Batch: order.batch,
+      };
+      const text = [Object.keys(row).map(csvValue).join(','), Object.values(row).map(csvValue).join(',')].join('\r\n');
+      const result = await window.cardApp.saveFile({
+        fileName: `${filePart(order.company)}_${order.orderNumber}_summary.csv`,
+        extension: 'csv', data: encodeBase64(text),
+      });
+      if (!result.canceled) flash('success', t.fileSaved('CSV'));
+    } catch (error) {
+      console.error('Unable to export supplier order summary', error);
+      flash('error', t.exportFailed(localizeError(error, language)));
+    } finally {
+      setSavingOrder(false);
+    }
   };
 
   const saveCardsFile = async (format, exportCards, sale = null) => {
@@ -568,7 +730,7 @@ function App() {
               </th>
             )}
             <th>{t.cardId}</th><th>{t.serialNumber}</th><th>{t.pin}</th>
-            <th>{t.category}</th><th>{t.batch}</th><th>{t.source}</th><th>{t.status}</th><th>{t.printId}</th>
+            <th>{t.category}</th><th>{t.batch}</th><th>{t.supplierCompany}</th><th>{t.status}</th><th>{t.printId}</th>
             {showActions && <th>{t.action}</th>}
           </tr>
         </thead>
@@ -591,7 +753,7 @@ function App() {
               <td className="code-cell">{card.pin}</td>
               <td><span className="category-chip">{card.category}</span></td>
               <td>{card.batch || '—'}</td>
-              <td>{card.source || '—'}</td>
+              <td>{card.supplier || '—'}</td>
               <td><span className={`status-pill ${card.status}`}>{t[card.status]}</span></td>
               <td className="code-cell">{card.printId || '—'}</td>
               {showActions && <td>{card.status === 'sold' && (
@@ -913,11 +1075,12 @@ function App() {
           })}
         </div>
         <div className="form-grid">
-          <label>{t.supplierCompany}<select value={importMetadata.supplier} onChange={(event) => setImportMetadata({ ...importMetadata, supplier: event.target.value })}>
+          <label>{t.supplierCompany}<select disabled={loadingSuppliers || uploadingImportId !== null} value={importMetadata.supplierId} onChange={(event) => setImportMetadata({ supplierId: event.target.value })}>
               <option value="">{t.supplierSelectPlaceholder}</option>
-              <option value="Asiacell">Asiacell</option>
+              {suppliers.filter((supplier) => supplier.active).map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}
           </select></label>
         </div>
+        <button className="text-button" onClick={() => setActivePage('suppliers')}>{t.manageSuppliers}</button>
         <div className="import-footer">
           <p>{t.importNote}</p>
         </div>
@@ -986,7 +1149,7 @@ function App() {
         </div>
         <div className="table-scroll">
           <table className="data-table">
-            <thead><tr><th>{t.saleFilePrintId}</th><th>{t.company}</th><th>{t.source}</th><th>{t.date}</th><th>{t.cardCount}</th><th>{t.saleExportFormat}</th><th>{t.action}</th></tr></thead>
+            <thead><tr><th>{t.saleFilePrintId}</th><th>{t.company}</th><th>{t.saleSource}</th><th>{t.date}</th><th>{t.cardCount}</th><th>{t.saleExportFormat}</th><th>{t.action}</th></tr></thead>
             <tbody>
               {sales.map((sale) => (
                 <tr key={sale.id} className={selectedSale === sale.id ? 'selected-row' : ''}>
@@ -1007,7 +1170,7 @@ function App() {
             <div><p className="eyebrow">{t.retrievedSaleFile}</p><h3>{selectedSaleRecord.company} <span>{selectedSaleRecord.fileNumber}</span></h3></div>
             <button className="icon-button" onClick={() => setSelectedSale(null)} aria-label={t.close}><FiX /></button>
           </div>
-          <p className="detail-meta">{t.source}: {selectedSaleRecord.source || '—'} <span>·</span> {t.date}: {selectedSaleRecord.saleDate} <span>·</span> {t.cards}: {saleCards.length}</p>
+          <p className="detail-meta">{t.saleSource}: {selectedSaleRecord.source || '—'} <span>·</span> {t.date}: {selectedSaleRecord.saleDate} <span>·</span> {t.cards}: {saleCards.length}</p>
           <div className="export-actions">
             {['txt', 'csv', 'xlsx', 'pdf'].map((format) => (
               <button className="button button-outline" key={format} onClick={() => saveCardsFile(format, saleCards, selectedSaleRecord)}>
@@ -1021,6 +1184,91 @@ function App() {
       )}
     </>
   );
+
+  const renderOrders = () => (
+    <>
+      <PageIntro title={t.ordersTitle} description={t.ordersDescription} eyebrow={t.pageEyebrow} />
+      <section className="panel">
+        <div className="filter-row">
+          <label className="search-field inventory-search"><FiSearch /><input value={orderSearch} onChange={(event) => setOrderSearch(event.target.value)} placeholder={t.orderSearch} /></label>
+          <select aria-label={t.status} value={orderStatus} onChange={(event) => setOrderStatus(event.target.value)}>
+            <option value="">{t.allStatuses}</option>
+            {['pending', 'completed', 'cancelled'].map((status) => <option key={status} value={status}>{t.orderStatuses[status]}</option>)}
+          </select>
+          <select aria-label={t.supplierCompany} value={orderSupplier} onChange={(event) => setOrderSupplier(event.target.value)}>
+            <option value="">{t.allSuppliers}</option>
+            {suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}{supplier.active ? '' : ` (${t.supplierInactive})`}</option>)}
+          </select>
+          <button className="button button-primary" onClick={() => setActivePage('import')}><FiUploadCloud />{t.navImport}</button>
+        </div>
+        {loadingOrders && <div className="loading-bar" aria-label={t.loading} />}
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead><tr><th>{t.orderNumber}</th><th>{t.supplierCompany}</th><th>{t.category}</th><th>{t.quantity}</th><th>{t.orderDate}</th><th>{t.batch}</th><th>{t.status}</th><th>{t.action}</th></tr></thead>
+            <tbody>
+              {orders.map((order) => (
+                <tr key={order.id}>
+                  <td className="code-cell">{order.orderNumber}</td><td className="strong">{order.company || '—'}</td><td>{order.category}</td><td>{order.quantity}</td><td>{order.orderDate}</td><td className="code-cell">{order.batch || '—'}</td>
+                  <td><span className={`status-pill ${order.status}`}>{t.orderStatuses[order.status]}</span></td>
+                  <td><div className="order-actions">
+                    {order.status === 'pending' && <>
+                      <button className="button button-small button-primary" disabled={savingOrder} onClick={() => openOrderAction(order, 'fulfill')}><FiUploadCloud />{t.fulfillOrder}</button>
+                      <button className="button button-small button-outline" disabled={savingOrder} onClick={() => openOrderAction(order, 'cancel')}>{t.cancelOrder}</button>
+                    </>}
+                    <button className="button button-small button-outline" disabled={savingOrder} onClick={() => exportOrderSummary(order)}><FiDownload />{t.exportOrderSummary}</button>
+                  </div></td>
+                </tr>
+              ))}
+              {!orders.length && <tr><td colSpan="8" className="empty-cell">{loadingOrders ? t.loading : t.noOrders}</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </>
+  );
+
+  const renderSuppliers = () => {
+    const matching = suppliers.filter((supplier) =>
+      supplier.name.toLocaleLowerCase().includes(supplierSearch.trim().toLocaleLowerCase()) &&
+      (!supplierStatus || supplier.active === (supplierStatus === 'active')));
+    return (
+      <>
+        <PageIntro title={t.suppliersTitle} description={t.suppliersDescription} eyebrow={t.pageEyebrow} />
+        <section className="panel">
+          <div className="filter-row">
+            <label className="search-field inventory-search"><FiSearch /><input placeholder={t.supplierSearch} value={supplierSearch} onChange={(event) => setSupplierSearch(event.target.value)} /></label>
+            <select aria-label={t.status} value={supplierStatus} onChange={(event) => setSupplierStatus(event.target.value)}>
+              <option value="">{t.allStatuses}</option><option value="active">{t.supplierActive}</option><option value="inactive">{t.supplierInactive}</option>
+            </select>
+            <button className="button button-primary" disabled={savingSupplier} onClick={() => openSupplierForm()}>{t.addSupplier}</button>
+          </div>
+          {loadingSuppliers && <div className="loading-bar" aria-label={t.loading} />}
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead><tr><th>{t.supplierName}</th><th>{t.supplierContact}</th><th>{t.supplierNotes}</th><th>{t.status}</th><th>{t.navOrders}</th><th>{t.totalCards}</th><th>{t.availableCards}</th><th>{t.soldCards}</th><th>{t.action}</th></tr></thead>
+              <tbody>
+                {matching.map((supplier) => (
+                  <tr key={supplier.id}>
+                    <td className="strong">{supplier.name}</td>
+                    <td><span className="supplier-detail-text">{supplier.contact || '—'}</span></td>
+                    <td><span className="supplier-detail-text">{supplier.notes || '—'}</span></td>
+                    <td><span className={`status-pill ${supplier.active ? 'available' : 'cancelled'}`}>{supplier.active ? t.supplierActive : t.supplierInactive}</span></td>
+                    <td>{supplier.orderCount}</td><td>{supplier.totalCards}</td><td>{supplier.availableCards}</td><td>{supplier.soldCards}</td>
+                    <td><div className="order-actions">
+                      <button className="button button-small button-outline" disabled={savingSupplier} onClick={() => openSupplierForm(supplier)}>{t.editSupplier}</button>
+                      <button className="button button-small button-outline" onClick={() => { setOrderSearch(''); setOrderStatus(''); setOrderSupplier(String(supplier.id)); setActivePage('orders'); }}>{t.viewSupplierOrders}</button>
+                      <button className="button button-small button-outline" disabled={savingSupplier} onClick={() => { setSupplierError(''); setSupplierToToggle(supplier); }}>{supplier.active ? t.deactivateSupplier : t.reactivateSupplier}</button>
+                    </div></td>
+                  </tr>
+                ))}
+                {!matching.length && <tr><td colSpan="9" className="empty-cell">{loadingSuppliers ? t.loading : t.noSuppliers}</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </>
+    );
+  };
 
   const renderReports = () => {
     const salesCount = sales.reduce((sum, sale) => sum + sale.count, 0);
@@ -1053,7 +1301,7 @@ function App() {
           <SectionHeading title={t.salesHistory} subtitle={t.selectFileToRetrieve} />
           <div className="table-scroll">
             <table className="data-table compact">
-              <thead><tr><th>{t.saleFilePrintId}</th><th>{t.company}</th><th>{t.source}</th><th>{t.date}</th><th>{t.cardCount}</th><th>{t.action}</th></tr></thead>
+              <thead><tr><th>{t.saleFilePrintId}</th><th>{t.company}</th><th>{t.saleSource}</th><th>{t.date}</th><th>{t.cardCount}</th><th>{t.action}</th></tr></thead>
               <tbody>
                 {sales.map((sale) => <tr key={sale.id}><td className="code-cell">{sale.fileNumber}</td><td>{sale.company}</td><td>{sale.source || '—'}</td><td>{sale.saleDate}</td><td>{sale.count}</td><td><button className="text-button" onClick={() => { setActivePage('sales'); openSaleDetails(sale.id); }}>{t.openFile}</button></td></tr>)}
                 {!sales.length && <tr><td colSpan="6" className="empty-cell">{t.noDataToDisplay}</td></tr>}
@@ -1116,6 +1364,8 @@ function App() {
           {activePage === 'bulkSale' && renderBulkSale()}
           {isBulkReturn && renderBulkReturn()}
           {activePage === 'import' && renderImport()}
+          {activePage === 'orders' && renderOrders()}
+          {activePage === 'suppliers' && renderSuppliers()}
           {activePage === 'sales' && renderSales()}
           {activePage === 'reports' && renderReports()}
         </div>
@@ -1125,6 +1375,52 @@ function App() {
         </footer>
       </section>
 
+      {supplierForm && (
+        <div className="modal-backdrop" role="presentation">
+          <form className="sale-modal supplier-modal" role="dialog" aria-modal="true" aria-labelledby="supplier-form-title" onSubmit={submitSupplier}>
+            <h2 id="supplier-form-title">{supplierForm.id ? t.editSupplier : t.addSupplier}</h2>
+            <label>{t.supplierName}<input autoFocus required disabled={savingSupplier} value={supplierForm.name} onChange={(event) => setSupplierForm({ ...supplierForm, name: event.target.value })} /></label>
+            <label>{t.supplierNotes}<textarea rows="3" disabled={savingSupplier} value={supplierForm.notes} onChange={(event) => setSupplierForm({ ...supplierForm, notes: event.target.value })} /></label>
+            {supplierError && <div className="notice error" role="alert">{supplierError}</div>}
+            <div className="modal-actions">
+              <button type="button" className="button button-outline" disabled={savingSupplier} onClick={() => setSupplierForm(null)}>{t.cancel}</button>
+              <button type="submit" className="button button-primary" disabled={savingSupplier}>{savingSupplier ? t.savingSale : t.saveSupplier}</button>
+            </div>
+          </form>
+        </div>
+      )}
+      {supplierToToggle && (
+        <div className="modal-backdrop" role="presentation">
+          <form className="sale-modal" role="dialog" aria-modal="true" aria-labelledby="supplier-toggle-title" onSubmit={confirmSupplierToggle}>
+            <h2 id="supplier-toggle-title">{supplierToToggle.active ? t.deactivateSupplier : t.reactivateSupplier}</h2>
+            <p>{t.supplierToggleConfirmation(supplierToToggle.name, supplierToToggle.active)}</p>
+            {supplierError && <div className="notice error" role="alert">{supplierError}</div>}
+            <div className="modal-actions">
+              <button type="button" className="button button-outline" disabled={savingSupplier} onClick={() => setSupplierToToggle(null)}>{t.cancel}</button>
+              <button type="submit" className="button button-primary" disabled={savingSupplier}>{savingSupplier ? t.savingSale : supplierToToggle.active ? t.deactivateSupplier : t.reactivateSupplier}</button>
+            </div>
+          </form>
+        </div>
+      )}
+      {orderAction && (
+        <div className="modal-backdrop" role="presentation">
+          <form className="sale-modal order-modal" role="dialog" aria-modal="true" aria-labelledby="order-action-title" onSubmit={confirmOrderAction}>
+            <h2 id="order-action-title">{orderAction.kind === 'fulfill' ? t.fulfillOrder : t.cancelOrder}</h2>
+            <p>{orderAction.kind === 'fulfill'
+              ? t.fulfillOrderNote(orderAction.order)
+              : t.cancelOrderConfirmation(orderAction.order.orderNumber)}</p>
+            {orderAction.kind === 'fulfill' && <>
+              <label>{t.orderFiles}<input type="file" accept=".txt,.csv,.xls,.xlsx" required multiple disabled={savingOrder} onChange={(event) => setOrderFiles(Array.from(event.target.files))} /></label>
+              <p>{t.fulfillOrderWarning}</p>
+            </>}
+            {orderActionError && <div className="notice error" role="alert">{orderActionError}</div>}
+            <div className="modal-actions">
+              <button type="button" className="button button-outline" disabled={savingOrder} onClick={() => { setOrderAction(null); setOrderFiles([]); }}>{t.cancel}</button>
+              <button type="submit" className="button button-primary" disabled={savingOrder || (orderAction.kind === 'fulfill' && !orderFiles.length)}>{savingOrder ? t.savingSale : orderAction.kind === 'fulfill' ? t.fulfillOrder : t.cancelOrder}</button>
+            </div>
+          </form>
+        </div>
+      )}
       {bulkReturnOpen && (
         <div className="modal-backdrop" role="presentation">
           <form className="sale-modal" role="dialog" aria-modal="true" aria-labelledby="bulk-return-title" onSubmit={confirmBulkReturn}>

@@ -13,6 +13,10 @@ test('known sale validation errors are localized and unknown errors stay visible
   assert.equal(localizeError(error, 'en'), error.message);
   assert.equal(localizeError(new Error('Database is unavailable.'), 'ar'), 'Database is unavailable.');
   assert.equal(localizeError(new Error("Error invoking remote method 'cards:bulk-sell': Error: Not enough available cards in this category."), 'ar'), 'لا توجد بطاقات متاحة كافية في هذه الفئة.');
+  assert.equal(localizeError(new Error("Error invoking remote method 'orders:fulfill': Error: Imported card quantity must exactly match the supplier order."), 'ar'), 'يجب أن يطابق عدد البطاقات المستوردة كمية طلب المورد تمامًا.');
+  assert.equal(localizeError(new Error('Order import contains invalid or duplicate cards. No cards were imported.'), 'en'), 'Order import contains invalid or duplicate cards. No cards were imported.');
+  assert.equal(localizeError(new Error("Error invoking remote method 'suppliers:save': Error: A supplier with this name already exists."), 'ar'), 'يوجد مورد بهذا الاسم بالفعل.');
+  assert.equal(localizeError(new Error('This supplier is inactive. Reactivate it before importing cards.'), 'ar'), 'هذا المورد غير نشط. أعد تفعيله قبل استيراد البطاقات.');
 });
 
 test('English count labels use singular forms for one item', () => {

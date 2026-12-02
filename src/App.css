@@ -565,12 +565,14 @@ button:disabled {
   content: "";
 }
 
-.status-pill.available {
+.status-pill.available,
+.status-pill.completed {
   color: #258660;
   background: #eaf8f1;
 }
 
-.status-pill.sold {
+.status-pill.sold,
+.status-pill.pending {
   color: #bf7733;
   background: #fff3e6;
 }
@@ -578,6 +580,42 @@ button:disabled {
 .status-pill.returned {
   color: #7466a7;
   background: #f2effe;
+}
+
+.status-pill.cancelled {
+  color: #687286;
+  background: #edf0f5;
+}
+
+.order-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.order-modal,
+.supplier-modal {
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+}
+
+.supplier-detail-text {
+  display: block;
+  min-width: 120px;
+  max-width: 220px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.supplier-modal textarea {
+  width: 100%;
+  min-height: 65px;
+  padding: 9px 11px;
+  border: 1px solid #e5e8f0;
+  border-radius: 7px;
+  color: #30394f;
+  font: inherit;
+  resize: vertical;
 }
 
 .empty-cell {

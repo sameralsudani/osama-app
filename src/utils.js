@@ -2,6 +2,24 @@
 /* eslint-disable no-undef */
 import * as XLSX from 'xlsx';
 
+export const cardExportRows = (cards, sale = {}) => cards.map((card) => ({
+  SerialNumber: card.serial,
+  PIN: card.pin,
+  Denomination: card.category,
+  Currency: '',
+  ExpiryDate: card.expiresOn || '',
+  ProductSKU: card.category,
+  State: card.status,
+  OwnerId: '',
+  CardID: card.cardId,
+  Supplier: card.supplier || '',
+  SaleSupplier: sale.source || '',
+  Company: sale.company || card.company || '',
+  FileNumber: sale.fileNumber || card.printId || '',
+  SaleDate: sale.saleDate || card.saleDate || '',
+  Batch: card.batch || '',
+}));
+
 export const getDateTime = () => {
   var now = new Date();
   var year = now.getFullYear();

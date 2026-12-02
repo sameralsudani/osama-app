@@ -37,6 +37,250 @@ test('imports valid cards, reports invalid rows, and skips duplicate serials', (
   });
 });
 
+test('creates pending supplier orders with reserved batches and only allows pending cancellation', () => {
+  withDatabase((database) => {
+    const metadata = { company: ' Supplier ', category: ' EV5 ', quantity: 2, orderDate: '2026-12-01' };
+    const order = database.createOrder(metadata);
+    assert.equal(order.status, 'pending');
+    assert.equal(order.company, 'Supplier');
+    assert.equal(order.category, 'EV5');
+    assert.notEqual(order.batch, database.reserveBatchNumber());
+    assert.equal(database.getDashboard().total, 0);
+    assert.equal(database.listOrders({ query: order.orderNumber, status: 'pending' }).length, 1);
+    assert.equal(database.cancelOrder(order.id).status, 'cancelled');
+    assert.throws(() => database.cancelOrder(order.id), /Only pending/);
+    assert.throws(() => database.fulfillOrder(order.id, []), /Only pending/);
+    assert.throws(() => database.createOrder({ ...metadata, quantity: 1.5 }), /positive whole/);
+    assert.throws(() => database.createOrder({ ...metadata, company: '' }), /Company name/);
+    assert.throws(() => database.createOrder({ ...metadata, category: '' }), /category/);
+    assert.throws(() => database.createOrder({ ...metadata, orderDate: '2026-02-30' }), /valid order date/);
+    assert.throws(() => database.cancelOrder(999), /not found/);
+    assert.equal(database.listOrders().length, 1);
+  });
+});
+
+test('fulfills supplier orders with exact receipts without creating a sale', () => {
+  withDatabase((database) => {
+    const order = database.createOrder({ company: 'Supplier', category: 'EV5', quantity: 2, orderDate: '2026-12-01' });
+    const result = database.fulfillOrder(order.id, [
+      { serial: '12345678901', pin: '01234567890123', category: 'EV5' },
+      { serial: '12345678902', pin: '01234567890123', category: 'EV5' },
+    ]);
+    assert.equal(result.order.status, 'completed');
+    assert.equal(result.inserted, 2);
+    assert.ok(database.listCards().cards.every((card) =>
+      card.orderId === order.id && card.supplier === 'Supplier' && card.batch === order.batch && card.status === 'available'));
+    assert.deepEqual(database.listSales(), []);
+    assert.equal(database.listOrders().length, 1);
+    assert.throws(() => database.fulfillOrder(order.id, []), /Only pending/);
+    assert.throws(() => database.cancelOrder(order.id), /Only pending/);
+    database.recordSale({ cardIds: [1], company: 'Buyer', saleDate: '2026-12-01' });
+    database.returnCard(1);
+    assert.equal(database.listOrders()[0].quantity, 2);
+    assert.equal(database.listCards().cards.find((card) => card.id === 1).orderId, order.id);
+  });
+});
+
+test('supplier fulfillment rejects quantity, category, invalid and duplicate receipts atomically', () => {
+  withDatabase((database) => {
+    const existing = { serial: '12345678900', pin: '01234567890123', category: 'EV5' };
+    const first = { serial: '12345678901', pin: '01234567890123', category: 'EV5' };
+    const second = { serial: '12345678902', pin: '01234567890123', category: 'EV5' };
+    database.importCards([existing]);
+    const order = database.createOrder({ company: 'Supplier', category: 'EV5', quantity: 2, orderDate: '2026-12-01' });
+    for (const [cards, error] of [
+      [[first], /quantity must exactly/],
+      [[first, { ...second, category: 'EV2' }], /match the supplier order category/],
+      [[first, { ...second, pin: 'invalid' }], /invalid or duplicate/],
+      [[first, first], /invalid or duplicate/],
+      [[first, existing], /invalid or duplicate/],
+    ]) {
+      assert.throws(() => database.fulfillOrder(order.id, cards), error);
+      assert.equal(database.getDashboard().total, 1);
+      assert.equal(database.listOrders({ status: 'pending' }).length, 1);
+    }
+    database.fulfillOrder(order.id, [first, second]);
+    assert.equal(database.getDashboard().total, 3);
+    assert.equal(database.listOrders({ status: 'pending' }).length, 0);
+  });
+});
+
+test('ordinary imports create completed supplier orders per category for newly accepted cards only', () => {
+  withDatabase((database) => {
+    const cards = [
+      { serial: '12345678901', pin: '01234567890123', category: 'EV1' },
+      { serial: '12345678902', pin: '01234567890123', category: 'EV2' },
+      { serial: '12345678903', pin: '01234567890123', category: 'EV1' },
+      { serial: 'invalid', pin: '01234567890123', category: 'EV1' },
+    ];
+    assert.deepEqual(database.importCards(cards, { batch: 'BATCH-1', supplier: 'Supplier' }), { inserted: 3, duplicates: 0, invalid: 1 });
+    const orders = database.listOrders();
+    assert.equal(orders.length, 2);
+    assert.equal(orders.find((order) => order.category === 'EV1').quantity, 2);
+    assert.ok(orders.every((order) => order.status === 'completed' && order.company === 'Supplier' && order.batch === 'BATCH-1'));
+    for (const order of orders) {
+      const received = database.listCards().cards.filter((card) => card.orderId === order.id);
+      assert.equal(received.length, order.quantity);
+      assert.ok(received.every((card) => card.category === order.category));
+    }
+    database.importCards(cards);
+    database.importCards([{ serial: 'bad', pin: 'invalid', category: 'EV3' }]);
+    assert.equal(database.listOrders().length, 2);
+  });
+});
+
+test('legacy batches become completed orders once and order state persists across restarts', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'supplier-orders-'));
+  const databasePath = path.join(directory, 'test.sqlite');
+  let database;
+  try {
+    database = createDatabase(databasePath);
+    database.importCards([
+      { serial: '12345678901', pin: '01234567890123', category: 'EV1' },
+      { serial: '12345678902', pin: '01234567890123', category: 'EV1' },
+      { serial: '12345678903', pin: '01234567890123', category: 'EV2' },
+    ], { batch: 'OLD-BATCH', supplier: 'Legacy supplier' });
+    database.recordSale({ cardIds: [1], company: 'Buyer', saleDate: '2026-12-01' });
+    database.close();
+    database = null;
+    const legacy = new Database(databasePath);
+    legacy.exec('DROP INDEX idx_cards_order; ALTER TABLE cards DROP COLUMN order_id; DROP TABLE supplier_orders;');
+    const insertLegacy = legacy.prepare("INSERT INTO cards (serial, pin, category, imported_at) VALUES (?, '01234567890123', 'EV1', ?)");
+    insertLegacy.run('12345678904', '2026-11-29 10:00:00');
+    insertLegacy.run('12345678905', '2026-11-30 10:00:00');
+    legacy.close();
+    database = createDatabase(databasePath);
+    assert.equal(database.listOrders().length, 4);
+    assert.equal(database.listOrders().find((order) => order.category === 'EV1' && order.batch === 'OLD-BATCH').quantity, 2);
+    assert.deepEqual(database.listOrders().filter((order) => order.batch === '').map((order) => [order.company, order.quantity, order.orderDate]), [
+      ['', 1, '2026-11-30'], ['', 1, '2026-11-29'],
+    ]);
+    assert.ok(database.listCards().cards.every((card) => Number.isSafeInteger(card.orderId)));
+    assert.equal(database.getDashboard().sold, 1);
+    const pending = database.createOrder({ company: 'New supplier', category: 'EV5', quantity: 10, orderDate: '2026-12-01' });
+    database.close();
+    database = createDatabase(databasePath);
+    assert.equal(database.listOrders().length, 5);
+    assert.equal(database.listOrders({ status: 'pending' })[0].id, pending.id);
+  } finally {
+    database?.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('suppliers support validated edits and reversible deactivation without duplicate names', () => {
+  withDatabase((database) => {
+    const supplier = database.saveSupplier({ name: ' Source A ', contact: ' sales@example.test ', notes: ' Delivery notes ' });
+    assert.equal(supplier.name, 'Source A');
+    assert.equal(supplier.contact, 'sales@example.test');
+    assert.equal(supplier.notes, 'Delivery notes');
+    assert.equal(supplier.active, true);
+    assert.throws(() => database.saveSupplier({ name: 'source a' }), /already exists/);
+    assert.throws(() => database.saveSupplier({ name: ' ' }), /name is required/);
+    assert.throws(() => database.saveSupplier({ id: 999, name: 'Missing' }), /not found/);
+    assert.throws(() => database.setSupplierActive('1', false), /Invalid supplier ID/);
+    assert.throws(() => database.setSupplierActive(supplier.id, 'false'), /active status/);
+    database.setSupplierActive(supplier.id, false);
+    const edited = database.saveSupplier({ id: supplier.id, name: 'Source B', contact: 'Updated contact', notes: '' });
+    assert.equal(edited.active, false);
+    assert.equal(edited.name, 'Source B');
+    assert.equal(edited.notes, '');
+    database.setSupplierActive(supplier.id, true);
+    assert.equal(database.listSuppliers().length, 1);
+    assert.equal(database.listSuppliers()[0].active, true);
+  });
+});
+
+test('supplier IDs link single-category orders and current inventory totals through sales, renames and deactivation', () => {
+  withDatabase((database) => {
+    const supplier = database.saveSupplier({ name: 'Original source' });
+    const cards = [
+      { serial: '12345678901', pin: '01234567890123', category: 'EV1' },
+      { serial: '12345678902', pin: '01234567890123', category: 'EV2' },
+      { serial: '12345678903', pin: '01234567890123', category: 'EV1' },
+    ];
+    database.importCards(cards, { supplierId: supplier.id, batch: 'BATCH-1' });
+    assert.ok(database.listCards().cards.every((card) =>
+      card.supplierId === supplier.id && card.source === supplier.name && card.supplier === supplier.name));
+    assert.equal(database.listOrders({ supplierId: supplier.id }).length, 2);
+    const other = database.saveSupplier({ name: 'Other source' });
+    assert.equal(database.listOrders({ supplierId: other.id }).length, 0);
+    const sale = database.recordSale({ cardIds: [1], company: 'Buyer, not a supplier', saleDate: '2026-12-01' });
+    let stats = database.listSuppliers().find((row) => row.id === supplier.id);
+    assert.deepEqual([stats.orderCount, stats.totalCards, stats.availableCards, stats.soldCards], [2, 3, 2, 1]);
+    database.saveSupplier({ id: supplier.id, name: 'Renamed source', contact: 'Contact', notes: 'Notes' });
+    assert.ok(database.listOrders({ supplierId: supplier.id }).every((order) => order.company === 'Renamed source'));
+    assert.equal(database.getCardsByIds([1])[0].source, 'Renamed source');
+    assert.equal(database.getSaleCards(sale.id).cards[0].source, 'Renamed source');
+    assert.equal(database.getSaleCards(sale.id).sale.company, 'Buyer, not a supplier');
+    database.setSupplierActive(supplier.id, false);
+    const extra = [{ serial: '12345678904', pin: '01234567890123', category: 'EV1' }];
+    assert.throws(() => database.importCards(extra, { supplierId: supplier.id }), /inactive/);
+    assert.throws(() => database.importCards(extra, { supplier: 'Renamed source' }), /inactive/);
+    assert.throws(() => database.importCards(extra, { supplierId: 999 }), /not found/);
+    assert.equal(database.listCards().total, 3);
+    assert.equal(database.listOrders({ supplierId: supplier.id }).length, 2);
+    database.returnCard(1);
+    stats = database.listSuppliers().find((row) => row.id === supplier.id);
+    assert.deepEqual([stats.orderCount, stats.totalCards, stats.availableCards, stats.soldCards], [2, 3, 3, 0]);
+    database.setSupplierActive(supplier.id, true);
+    database.importCards(extra, { supplierId: supplier.id });
+    assert.equal(database.listSuppliers().find((row) => row.id === supplier.id).totalCards, 4);
+  });
+});
+
+test('migrates supplier and source names once and preserves renamed inactive suppliers across restarts', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'supplier-migration-'));
+  const databasePath = path.join(directory, 'test.sqlite');
+  let database;
+  try {
+    database = createDatabase(databasePath);
+    database.importCards([{ serial: '12345678901', pin: '01234567890123', category: 'EV1' }], { supplier: 'Asiacell' });
+    database.importCards([{ serial: '12345678902', pin: '01234567890123', category: 'EV2' }], { source: 'Old source' });
+    database.recordSale({ cardIds: [2], company: 'Buyer only', saleDate: '2026-12-01' });
+    database.close();
+    database = null;
+    const legacy = new Database(databasePath);
+    legacy.exec(`
+      DROP INDEX idx_cards_supplier;
+      DROP INDEX idx_orders_supplier;
+      ALTER TABLE cards DROP COLUMN supplier_id;
+      ALTER TABLE supplier_orders DROP COLUMN supplier_id;
+      DROP TABLE suppliers;
+      UPDATE cards SET supplier = ' asiacell ' WHERE id = 1;
+      UPDATE supplier_orders SET company = ' ASIACELL ' WHERE id = 1;
+      UPDATE cards SET supplier = '' WHERE id = 2;
+      UPDATE supplier_orders SET company = '' WHERE id = 2;
+    `);
+    legacy.close();
+    database = createDatabase(databasePath);
+    const suppliers = database.listSuppliers();
+    assert.equal(suppliers.length, 2);
+    const supplier = suppliers.find((row) => row.name.toLowerCase() === 'asiacell');
+    assert.equal(supplier.totalCards, 1);
+    assert.equal(supplier.orderCount, 1);
+    const oldSource = suppliers.find((row) => row.name === 'Old source');
+    assert.equal(oldSource.orderCount, 1);
+    assert.equal(oldSource.soldCards, 1);
+    assert.equal(database.listOrders({ supplierId: oldSource.id })[0].company, 'Old source');
+    database.saveSupplier({ id: supplier.id, name: 'New source name', contact: 'Saved contact', notes: 'Saved notes' });
+    database.setSupplierActive(supplier.id, false);
+    database.close();
+    database = createDatabase(databasePath);
+    assert.equal(database.listSuppliers().length, 2);
+    const persisted = database.listSuppliers().find((row) => row.id === supplier.id);
+    assert.equal(persisted.name, 'New source name');
+    assert.equal(persisted.contact, 'Saved contact');
+    assert.equal(persisted.notes, 'Saved notes');
+    assert.equal(persisted.active, false);
+    assert.equal(database.listCards().cards.find((card) => card.id === 1).source, 'New source name');
+    assert.equal(database.listSales()[0].company, 'Buyer only');
+  } finally {
+    database?.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('reserves unique daily batch numbers and advances past existing batch IDs', () => {
   withDatabase((database) => {
     const now = new Date();

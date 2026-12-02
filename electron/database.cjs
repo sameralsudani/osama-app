@@ -1,6 +1,10 @@
 const Database = require('better-sqlite3');
 
 const CARD_ID_SQL = "'CARD-' || printf('%08d', c.id)";
+const CARD_SOURCE_SQL = "COALESCE(sp.name, NULLIF(c.supplier, ''), c.source)";
+const ORDER_FIELDS_SQL = `o.id, 'O-' || printf('%08d', o.id) AS orderNumber,
+  COALESCE(sp.name, o.company) AS company, o.supplier_id AS supplierId,
+  o.category, o.quantity, o.order_date AS orderDate, o.status, o.batch`;
 
 function returnRangeSql(range) {
   const from = typeof range?.from === 'string' ? range.from.trim() : '';
@@ -57,6 +61,25 @@ function createDatabase(databasePath) {
   db.pragma('foreign_keys = ON');
   db.pragma('journal_mode = WAL');
   db.exec(`
+    CREATE TABLE IF NOT EXISTS suppliers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      contact TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
+    );
+
+    CREATE TABLE IF NOT EXISTS supplier_orders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      company TEXT NOT NULL,
+      category TEXT NOT NULL,
+      quantity INTEGER NOT NULL CHECK (quantity > 0),
+      order_date TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('pending', 'completed', 'cancelled')),
+      batch TEXT NOT NULL DEFAULT '',
+      supplier_id INTEGER REFERENCES suppliers(id)
+    );
+
     CREATE TABLE IF NOT EXISTS cards (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       serial TEXT NOT NULL UNIQUE,
@@ -69,6 +92,8 @@ function createDatabase(databasePath) {
       status TEXT NOT NULL DEFAULT 'available'
         CHECK (status IN ('available', 'sold')),
       sale_id INTEGER REFERENCES sales(id),
+      order_id INTEGER REFERENCES supplier_orders(id),
+      supplier_id INTEGER REFERENCES suppliers(id),
       imported_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
     );
 
@@ -105,6 +130,117 @@ function createDatabase(databasePath) {
   if (!db.prepare('PRAGMA table_info(sales)').all().some((column) => column.name === 'export_format')) {
     db.exec("ALTER TABLE sales ADD COLUMN export_format TEXT CHECK (export_format IN ('txt', 'pdf'))");
   }
+  if (!db.prepare('PRAGMA table_info(cards)').all().some((column) => column.name === 'order_id')) {
+    db.exec('ALTER TABLE cards ADD COLUMN order_id INTEGER REFERENCES supplier_orders(id)');
+  }
+  for (const table of ['cards', 'supplier_orders']) {
+    if (!db.prepare(`PRAGMA table_info(${table})`).all().some((column) => column.name === 'supplier_id')) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id)`);
+    }
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_cards_order ON cards(order_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_cards_supplier ON cards(supplier_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_orders_supplier ON supplier_orders(supplier_id)');
+
+  const insertOrder = db.prepare(`
+    INSERT INTO supplier_orders (company, category, quantity, order_date, status, batch, supplier_id)
+    VALUES (@company, @category, @quantity, @orderDate, @status, @batch, @supplierId)
+  `);
+  db.transaction(() => {
+    const batches = db.prepare(`
+      SELECT supplier AS company, category, batch, COUNT(*) AS quantity,
+        MIN(substr(imported_at, 1, 10)) AS orderDate,
+        CASE WHEN batch = '' THEN substr(imported_at, 1, 10) ELSE '' END AS legacyDay
+      FROM cards WHERE order_id IS NULL
+      GROUP BY supplier, category, batch, legacyDay
+    `).all();
+    const attach = db.prepare(`
+      UPDATE cards SET order_id = @orderId
+      WHERE order_id IS NULL AND supplier = @company AND category = @category
+        AND batch = @batch AND (batch <> '' OR substr(imported_at, 1, 10) = @legacyDay)
+    `);
+    for (const batch of batches) {
+      const { legacyDay, ...order } = batch;
+      const result = insertOrder.run({ ...order, status: 'completed', supplierId: null });
+      attach.run({ orderId: Number(result.lastInsertRowid), company: order.company, category: order.category, batch: order.batch, legacyDay });
+    }
+  }).immediate();
+
+  db.transaction(() => {
+    db.exec(`
+      INSERT OR IGNORE INTO suppliers (name)
+        SELECT trim(COALESCE(NULLIF(trim(supplier), ''), source)) FROM cards
+        WHERE supplier_id IS NULL AND trim(COALESCE(NULLIF(trim(supplier), ''), source)) <> ''
+        UNION SELECT trim(company) FROM supplier_orders
+        WHERE supplier_id IS NULL AND trim(company) <> '';
+      UPDATE cards SET supplier_id = (
+        SELECT id FROM suppliers
+        WHERE name = trim(COALESCE(NULLIF(trim(cards.supplier), ''), cards.source)) COLLATE NOCASE
+      ) WHERE supplier_id IS NULL;
+      UPDATE supplier_orders SET supplier_id = (
+        SELECT id FROM suppliers WHERE name = trim(supplier_orders.company) COLLATE NOCASE
+      ) WHERE supplier_id IS NULL;
+      UPDATE supplier_orders SET supplier_id = (
+        SELECT MIN(c.supplier_id) FROM cards c WHERE c.order_id = supplier_orders.id
+        HAVING COUNT(DISTINCT c.supplier_id) = 1 AND COUNT(c.supplier_id) = COUNT(*)
+      ) WHERE supplier_id IS NULL;
+    `);
+  }).immediate();
+
+  function getSupplier(supplierId) {
+    if (!Number.isSafeInteger(supplierId) || supplierId < 1) throw new Error('Invalid supplier ID.');
+    const supplier = db.prepare('SELECT id, name, contact, notes, active FROM suppliers WHERE id = ?').get(supplierId);
+    if (!supplier) throw new Error('Supplier not found.');
+    return { ...supplier, active: Boolean(supplier.active) };
+  }
+
+  const saveSupplier = db.transaction(({ id, name, contact = '', notes = '' }) => {
+    name = String(name ?? '').trim();
+    if (!name) throw new Error('Supplier name is required.');
+    if (id !== undefined) getSupplier(id);
+    if (db.prepare('SELECT id FROM suppliers WHERE name = ? COLLATE NOCASE AND id <> ?').get(name, id ?? 0)) {
+      throw new Error('A supplier with this name already exists.');
+    }
+    const fields = { name, contact: String(contact ?? '').trim(), notes: String(notes ?? '').trim() };
+    if (id === undefined) {
+      id = Number(db.prepare('INSERT INTO suppliers (name, contact, notes) VALUES (@name, @contact, @notes)').run(fields).lastInsertRowid);
+    } else {
+      db.prepare('UPDATE suppliers SET name = @name, contact = @contact, notes = @notes WHERE id = @id').run({ ...fields, id });
+    }
+    return getSupplier(id);
+  });
+
+  const setSupplierActive = db.transaction((supplierId, active) => {
+    getSupplier(supplierId);
+    if (typeof active !== 'boolean') throw new Error('Invalid supplier active status.');
+    db.prepare('UPDATE suppliers SET active = ? WHERE id = ?').run(Number(active), supplierId);
+    return getSupplier(supplierId);
+  });
+
+  function resolveImportSupplier(metadata) {
+    let supplier;
+    if (metadata.supplierId !== undefined && metadata.supplierId !== null && metadata.supplierId !== '') {
+      supplier = getSupplier(metadata.supplierId);
+    } else {
+      const name = String(metadata.supplier ?? '').trim() || String(metadata.source ?? '').trim();
+      if (!name) return null;
+      const existing = db.prepare('SELECT id FROM suppliers WHERE name = ? COLLATE NOCASE').get(name);
+      supplier = existing ? getSupplier(existing.id) : saveSupplier({ name });
+    }
+    if (!supplier.active) throw new Error('This supplier is inactive. Reactivate it before importing cards.');
+    return supplier;
+  }
+
+  function listSuppliers() {
+    return db.prepare(`
+      SELECT sp.id, sp.name, sp.contact, sp.notes, sp.active,
+        (SELECT COUNT(*) FROM supplier_orders o WHERE o.supplier_id = sp.id) AS orderCount,
+        (SELECT COUNT(*) FROM cards c WHERE c.supplier_id = sp.id) AS totalCards,
+        (SELECT COUNT(*) FROM cards c WHERE c.supplier_id = sp.id AND c.status = 'available') AS availableCards,
+        (SELECT COUNT(*) FROM cards c WHERE c.supplier_id = sp.id AND c.status = 'sold') AS soldCards
+      FROM suppliers sp ORDER BY sp.name COLLATE NOCASE, sp.id
+    `).all().map((supplier) => ({ ...supplier, active: Boolean(supplier.active) }));
+  }
 
   const allocateBatchNumber = db.transaction(() => {
     const now = new Date();
@@ -132,15 +268,17 @@ function createDatabase(databasePath) {
 
   const insertCard = db.prepare(`
     INSERT OR IGNORE INTO cards
-      (serial, pin, category, expires_on, batch, source, supplier)
+      (serial, pin, category, expires_on, batch, source, supplier, order_id, supplier_id)
     VALUES
-      (@serial, @pin, @category, @expiresOn, @batch, @source, @supplier)
+      (@serial, @pin, @category, @expiresOn, @batch, @source, @supplier, @orderId, @supplierId)
   `);
 
-  const insertCards = db.transaction((cards, metadata) => {
+  const insertCards = db.transaction((cards, metadata, orderId = null) => {
+    const supplier = resolveImportSupplier(metadata);
     let inserted = 0;
     let duplicates = 0;
     let invalid = 0;
+    const insertedIds = [];
 
     for (const card of cards) {
       const serial = String(card.serial ?? '').trim();
@@ -157,15 +295,122 @@ function createDatabase(databasePath) {
         category,
         expiresOn: String(card.expiresOn ?? '').slice(0, 10),
         batch: String(metadata.batch ?? '').trim(),
-        source: String(metadata.source ?? '').trim(),
-        supplier: String(metadata.supplier ?? '').trim(),
+        source: supplier?.name || '',
+        supplier: supplier?.name || '',
+        supplierId: supplier?.id ?? null,
+        orderId,
       });
-      if (result.changes) inserted += 1;
+      if (result.changes) {
+        inserted += 1;
+        insertedIds.push(Number(result.lastInsertRowid));
+      }
       else duplicates += 1;
     }
 
-    return { inserted, duplicates, invalid };
+    return { inserted, duplicates, invalid, insertedIds };
   });
+
+  const importCards = db.transaction((cards, metadata) => {
+    const { insertedIds, ...result } = insertCards(cards, metadata);
+    const groups = new Map();
+    for (const card of getCardsByIds(insertedIds)) {
+      const group = groups.get(card.category) || [];
+      group.push(card);
+      groups.set(card.category, group);
+    }
+    const attach = db.prepare('UPDATE cards SET order_id = ? WHERE id = ?');
+    for (const [category, group] of groups) {
+      const order = insertOrder.run({
+        company: group[0].supplier, category, quantity: group.length,
+        orderDate: group[0].importedAt.slice(0, 10), status: 'completed', batch: group[0].batch,
+        supplierId: group[0].supplierId,
+      });
+      for (const card of group) attach.run(Number(order.lastInsertRowid), card.id);
+    }
+    return result;
+  });
+
+  function getOrder(orderId) {
+    if (!Number.isSafeInteger(orderId) || orderId < 1) throw new Error('Invalid supplier order ID.');
+    const order = db.prepare(`
+      SELECT ${ORDER_FIELDS_SQL} FROM supplier_orders o
+      LEFT JOIN suppliers sp ON sp.id = o.supplier_id WHERE o.id = ?
+    `).get(orderId);
+    if (!order) throw new Error('Supplier order not found.');
+    return order;
+  }
+
+  function requirePendingOrder(orderId) {
+    const order = getOrder(orderId);
+    if (order.status !== 'pending') throw new Error('Only pending supplier orders can be changed.');
+    return order;
+  }
+
+  const createOrder = db.transaction(({ company, category, quantity, orderDate }) => {
+    company = String(company ?? '').trim();
+    category = String(category ?? '').trim();
+    if (!company) throw new Error('Company name is required.');
+    if (!category) throw new Error('Select a card category.');
+    if (!Number.isSafeInteger(quantity) || quantity < 1) throw new Error('Enter a positive whole number of cards.');
+    const date = typeof orderDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(orderDate) ? new Date(`${orderDate}T00:00:00Z`) : null;
+    if (!date || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== orderDate) {
+      throw new Error('Enter a valid order date.');
+    }
+    const result = insertOrder.run({
+      company, category, quantity, orderDate, status: 'pending', batch: allocateBatchNumber(),
+      supplierId: resolveImportSupplier({ supplier: company }).id,
+    });
+    return getOrder(Number(result.lastInsertRowid));
+  });
+
+  const cancelOrder = db.transaction((orderId) => {
+    requirePendingOrder(orderId);
+    db.prepare("UPDATE supplier_orders SET status = 'cancelled' WHERE id = ?").run(orderId);
+    return getOrder(orderId);
+  });
+
+  const fulfillOrder = db.transaction((orderId, cards) => {
+    const order = requirePendingOrder(orderId);
+    if (!Array.isArray(cards) || cards.length !== order.quantity) {
+      throw new Error('Imported card quantity must exactly match the supplier order.');
+    }
+    if (cards.some((card) => String(card?.category ?? '').trim() !== order.category)) {
+      throw new Error('Every imported card must match the supplier order category.');
+    }
+    const { insertedIds, ...result } = insertCards(cards, {
+      supplierId: order.supplierId, supplier: order.company, batch: order.batch,
+    }, orderId);
+    if (result.invalid || result.duplicates || result.inserted !== order.quantity) {
+      throw new Error('Order import contains invalid or duplicate cards. No cards were imported.');
+    }
+    db.prepare("UPDATE supplier_orders SET status = 'completed' WHERE id = ?").run(orderId);
+    return { ...result, order: getOrder(orderId) };
+  });
+
+  function listOrders({ query = '', status = '', supplierId = null } = {}) {
+    const conditions = [];
+    const params = {};
+    if (query.trim()) {
+      conditions.push("(COALESCE(sp.name, o.company) LIKE @query OR o.category LIKE @query OR o.batch LIKE @query OR 'O-' || printf('%08d', o.id) LIKE @query)");
+      params.query = `%${query.trim()}%`;
+    }
+    if (status) {
+      if (!['pending', 'completed', 'cancelled'].includes(status)) throw new Error('Invalid supplier order status.');
+      conditions.push('o.status = @status');
+      params.status = status;
+    }
+    if (supplierId !== null) {
+      getSupplier(supplierId);
+      conditions.push('o.supplier_id = @supplierId');
+      params.supplierId = supplierId;
+    }
+    return db.prepare(`
+      SELECT ${ORDER_FIELDS_SQL} FROM supplier_orders o
+      LEFT JOIN suppliers sp ON sp.id = o.supplier_id
+      ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
+      ORDER BY o.order_date DESC, o.id DESC
+    `).all(params);
+  }
 
   const createSale = db.transaction(({ cardIds, company, source, saleDate, exportFormat = null }) => {
     const ids = [...new Set(cardIds.map(Number))];
@@ -334,12 +579,14 @@ function createDatabase(databasePath) {
     const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
     const safeOffset = Math.max(Number(offset) || 0, 0);
     const cards = db.prepare(`
-      SELECT c.id, ${CARD_ID_SQL} AS cardId, c.serial, c.pin, c.category,
-        c.expires_on AS expiresOn, c.batch, c.source, c.supplier, c.status,
+      SELECT c.id, c.order_id AS orderId, ${CARD_ID_SQL} AS cardId, c.serial, c.pin, c.category,
+        c.expires_on AS expiresOn, c.batch, ${CARD_SOURCE_SQL} AS source,
+        ${CARD_SOURCE_SQL} AS supplier, c.supplier_id AS supplierId, c.status,
         c.imported_at AS importedAt, s.id AS saleId, s.file_number AS printId,
         s.company, s.sale_date AS saleDate
       FROM cards c
       LEFT JOIN sales s ON c.sale_id = s.id
+      LEFT JOIN suppliers sp ON c.supplier_id = sp.id
       ${where}
       ORDER BY c.id DESC
       LIMIT @limit OFFSET @offset
@@ -372,12 +619,14 @@ function createDatabase(databasePath) {
       const batch = ids.slice(index, index + 900);
       const placeholders = batch.map(() => '?').join(', ');
       cards.push(...db.prepare(`
-        SELECT c.id, ${CARD_ID_SQL} AS cardId, c.serial, c.pin, c.category,
-          c.expires_on AS expiresOn, c.batch, c.source, c.supplier, c.status,
+        SELECT c.id, c.order_id AS orderId, ${CARD_ID_SQL} AS cardId, c.serial, c.pin, c.category,
+          c.expires_on AS expiresOn, c.batch, ${CARD_SOURCE_SQL} AS source,
+          ${CARD_SOURCE_SQL} AS supplier, c.supplier_id AS supplierId, c.status,
           c.imported_at AS importedAt, s.id AS saleId, s.file_number AS printId,
           s.company, s.sale_date AS saleDate
         FROM cards c
         LEFT JOIN sales s ON c.sale_id = s.id
+        LEFT JOIN suppliers sp ON c.supplier_id = sp.id
         WHERE c.id IN (${placeholders})
         ORDER BY c.id DESC
       `).all(...batch));
@@ -420,11 +669,13 @@ function createDatabase(databasePath) {
     if (!sale) return null;
     const cards = db.prepare(`
       SELECT c.id, ${CARD_ID_SQL} AS cardId, c.serial, c.pin, c.category,
-        c.expires_on AS expiresOn, c.batch, c.source, c.supplier,
+        c.expires_on AS expiresOn, c.batch, ${CARD_SOURCE_SQL} AS source,
+        ${CARD_SOURCE_SQL} AS supplier, c.supplier_id AS supplierId,
         CASE WHEN sc.returned_at IS NOT NULL THEN 'returned' ELSE 'sold' END AS status,
         sc.returned_at AS returnedAt
       FROM cards c
       JOIN sale_cards sc ON sc.card_id = c.id
+      LEFT JOIN suppliers sp ON c.supplier_id = sp.id
       WHERE sc.sale_id = ?
       ORDER BY c.category, c.serial
     `).all(sale.id);
@@ -436,7 +687,14 @@ function createDatabase(databasePath) {
     getDashboard,
     getCardsByIds,
     getSaleCards,
-    importCards: (cards, metadata = {}) => insertCards(cards, metadata),
+    importCards: (cards, metadata = {}) => importCards.immediate(cards, metadata),
+    listOrders,
+    listSuppliers,
+    saveSupplier: (supplier) => saveSupplier.immediate(supplier),
+    setSupplierActive: (supplierId, active) => setSupplierActive.immediate(supplierId, active),
+    createOrder: (order) => createOrder.immediate(order),
+    cancelOrder: (orderId) => cancelOrder.immediate(orderId),
+    fulfillOrder: (orderId, cards) => fulfillOrder.immediate(orderId, cards),
     listCards,
     listSales,
     recordSale: (sale) => createSale(sale),

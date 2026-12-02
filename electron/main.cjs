@@ -61,6 +61,13 @@ function registerHandlers() {
   ipcMain.handle('cards:return-range', (_event, request) => database.returnCardsByRange(request));
   ipcMain.handle('sales:list', (_event, filters) => database.listSales(filters));
   ipcMain.handle('sales:cards', (_event, saleId) => database.getSaleCards(saleId));
+  ipcMain.handle('orders:list', (_event, filters) => database.listOrders(filters));
+  ipcMain.handle('orders:create', (_event, order) => database.createOrder(order));
+  ipcMain.handle('orders:cancel', (_event, orderId) => database.cancelOrder(orderId));
+  ipcMain.handle('orders:fulfill', (_event, orderId, cards) => database.fulfillOrder(orderId, cards));
+  ipcMain.handle('suppliers:list', () => database.listSuppliers());
+  ipcMain.handle('suppliers:save', (_event, supplier) => database.saveSupplier(supplier));
+  ipcMain.handle('suppliers:set-active', (_event, supplierId, active) => database.setSupplierActive(supplierId, active));
 
   ipcMain.handle('files:save', async (_event, { fileName, extension, data }) => {
     const result = await dialog.showSaveDialog(mainWindow, {
@@ -85,9 +92,9 @@ function registerHandlers() {
           pin: 'PIN',
           expiration: 'EXPIRATION',
           batch: 'BATCH',
-          source: 'SOURCE',
+          supplier: 'SUPPLIER',
           company: 'Company',
-          saleSource: 'Source',
+          saleSupplier: 'Sale supplier',
           date: 'Date',
           printId: 'Print ID',
           quantity: 'Cards',
@@ -98,9 +105,9 @@ function registerHandlers() {
           pin: 'PIN',
           expiration: 'تاريخ الانتهاء',
           batch: 'الدفعة',
-          source: 'المصدر',
+          supplier: 'المورد',
           company: 'الشركة',
-          saleSource: 'المصدر',
+          saleSupplier: 'مورد البيع',
           date: 'التاريخ',
           printId: 'رقم الطباعة',
           quantity: 'الكمية',
@@ -115,12 +122,12 @@ function registerHandlers() {
           <div><small>${labels.pin}</small><strong>${escapeHtml(card.pin)}</strong></div>
           <div><small>${labels.expiration}</small><strong>${escapeHtml(card.expiresOn || '—')}</strong></div>
           <div><small>${labels.batch}</small><strong>${escapeHtml(card.batch || '—')}</strong></div>
-          <div><small>${labels.source}</small><strong>${escapeHtml(card.source || '—')}</strong></div>
+          <div><small>${labels.supplier}</small><strong>${escapeHtml(card.supplier || '—')}</strong></div>
         </div>
       </article>
     `).join('');
     const saleDetails = sale ? `
-      <p class="meta">${labels.company}: ${escapeHtml(sale.company)} &nbsp; | &nbsp; ${labels.saleSource}: ${escapeHtml(sale.source || '—')}
+      <p class="meta">${labels.company}: ${escapeHtml(sale.company)} &nbsp; | &nbsp; ${labels.saleSupplier}: ${escapeHtml(sale.source || '—')}
         &nbsp; | &nbsp; ${labels.date}: ${escapeHtml(sale.saleDate)} &nbsp; | &nbsp; ${labels.printId}: ${escapeHtml(sale.fileNumber)}
         &nbsp; | &nbsp; ${labels.quantity}: ${cards.length}</p>
     ` : '';

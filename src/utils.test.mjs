@@ -3,9 +3,24 @@ import test from 'node:test';
 import * as XLSX from 'xlsx';
 import {
   buildExportGroups,
+  cardExportRows,
   parseUploadedSheet,
   parseUploadedTextFile,
 } from './utils.js';
+
+test('card exports preserve card suppliers separately from the sale supplier', () => {
+  const cards = [
+    { serial: '12345678901', pin: '01234567890123', category: 'EV5', cardId: 'CARD-00000001', supplier: 'Supplier A', status: 'sold' },
+    { serial: '12345678902', pin: '11234567890123', category: 'EV5', cardId: 'CARD-00000002', supplier: 'Supplier B', status: 'sold' },
+  ];
+  const rows = cardExportRows(cards, { company: 'Buyer', source: 'Sale supplier', fileNumber: 'P-1', saleDate: '2026-12-01' });
+  assert.deepEqual(rows.map(({ Supplier, SaleSupplier, Company }) => ({ Supplier, SaleSupplier, Company })), [
+    { Supplier: 'Supplier A', SaleSupplier: 'Sale supplier', Company: 'Buyer' },
+    { Supplier: 'Supplier B', SaleSupplier: 'Sale supplier', Company: 'Buyer' },
+  ]);
+  assert.ok(rows.every((row) => !('Source' in row)));
+  assert.equal(cardExportRows(cards)[0].SaleSupplier, '');
+});
 
 const categoryCases = [
   { product: 'EV1K', expected: 'EV1' },

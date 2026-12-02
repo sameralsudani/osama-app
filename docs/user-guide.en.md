@@ -37,12 +37,35 @@ The dashboard shows total, available, and sold cards; sales for today; inventory
 1. Open **Import Cards**.
 2. Use **Choose Excel and CSV files** for `.xls`, `.xlsx`, or `.csv` files, and **Choose TXT files** for `.txt` files. You can select multiple files in each section.
 3. The app groups cards of the same category across all selected files into one queue row. Each row shows its source files, category, quantity, and automatically generated batch number in `YYYYMMDD-001` format.
-4. Select the supplier company from the dropdown (currently Asiacell), then choose **Upload** for each category you want to import. Each category is a separate order with its own batch number. Removing a file removes its remaining cards from the queue.
+4. Select an active **Supplier** from the managed list, then choose **Upload** for each category you want to import. Use **Manage suppliers** to add or edit suppliers. Supplier selection remains optional when unknown. Each category is a separate order with its own batch number. Removing a file removes its remaining cards from the queue.
 5. Review the result message for each upload. Files that cannot be parsed or do not contain valid cards show an error in the selected-files list. If batch generation fails, use **Retry** on the affected order.
 
 The importer extracts serial number, PIN, category, and expiration date from supported card-file formats. Serial numbers must contain 10 or 11 digits, PINs 13–18 digits, and a category must be present. Duplicate serial numbers and invalid rows are skipped. Each upload reports inserted, duplicate, and invalid counts.
 
 Every inserted card receives a generated Card ID, such as `CARD-00000001`. Importing does not delete existing data.
+
+### Suppliers
+
+The **Suppliers** tab manages card suppliers, separately from the company buying the cards.
+
+- Use **Add supplier** or **Edit supplier** to save a unique name and optional notes. Previously saved contact details remain visible and are preserved when editing.
+- Each row shows its order count and total, available, and sold card quantities. These quantities reflect current inventory; sales and returns update available/sold totals.
+- **View orders** opens Orders filtered to that supplier. The supplier filter also includes inactive suppliers so their history remains accessible.
+- **Deactivate supplier** requires confirmation, keeps all cards and orders, and removes the supplier from new-upload choices. **Reactivate supplier** restores that choice.
+- Existing card supplier names, or legacy source values when supplier is blank, are migrated into the list automatically. Sales buyer companies are not added as suppliers. Renaming a supplier retains its stable links to cards and orders, which display the updated supplier name.
+
+### Supplier orders
+
+Open **Orders** to track supplier receipts separately from customer sales.
+
+1. Choose **Import Cards**, select TXT, CSV, or Excel files, and select the supplier company. Cards are grouped by category across all selected files. A file containing multiple categories is split into separate orders.
+2. Choose **Upload** on a category row. A successful upload automatically creates a **Completed** order containing only newly inserted cards in that category, with the supplier, batch number, and import date. Selecting files alone does not save orders; uploads that insert no cards do not create an order.
+3. Open **Orders** to search and review these orders. Manual order creation is not available. **Import Cards** on this page takes you back to the upload workflow.
+4. **Export CSV summary** saves the displayed order's number, company, category, quantity, order date, status, and batch. It does not export PINs, create a sale, or change card status. Cancelling the save dialog changes nothing.
+
+Pending orders created previously retain their **Receive cards** and **Cancel order** actions. Receiving those older orders still requires exactly the expected category and quantity, without duplicates or invalid cards.
+
+Existing batches appear as Completed orders, grouped by supplier, category, and batch, using the earliest recorded import date. Older cards without a batch are grouped by supplier, category, and import date. Unknown supplier/batch values display a dash. Ordinary imports also create Completed orders for the cards actually inserted, excluding skipped duplicates/invalid rows. Order quantities and card associations remain unchanged after sales and returns.
 
 ## 4. Browse and search inventory
 
@@ -54,14 +77,14 @@ The table displays 25 cards per page by default. Pagination controls above and b
 
 1. In Inventory, select the available cards to sell.
 2. Select **Record Sale**.
-3. Enter the recipient company (required), source (optional), and sale date. The date defaults to today.
+3. Enter the recipient company (required), sale supplier (optional), and sale date. The date defaults to today. The sale supplier is a separate free-text field and does not change the supplier recorded on each card.
 4. Verify the selected-card count and choose **Confirm Sale**.
 
 Selected cards change to **Sold**, and the app creates a sale record with a file/print number such as `P-20261130-00001`.
 
 ### Sell a quantity without selecting cards
 
-Open **Bulk Sale**. Choose a category, enter the quantity (for example, 100), recipient company, optional source, and sale date. Select **TXT** or **PDF** under **Sale export format**. The form shows the available count for that category. Choose **Confirm sale & save TXT/PDF**.
+Open **Bulk Sale**. Choose a category, enter the quantity (for example, 100), recipient company, optional sale supplier, and sale date. Select **TXT** or **PDF** under **Sale export format**. The form shows the available count for that category. Choose **Confirm sale & save TXT/PDF**.
 
 The app selects exactly that many of the oldest available cards (import time, then Card ID), records one sale with its chosen export format, and opens the file save dialog. TXT contains only three comma-separated columns, in this order: **Pin, Serial, Company**, with a header. If stock has changed and there are not enough available cards, nothing is sold. Canceling or failing to save the file leaves the sale recorded; retrieve it from **Sales & Printing** to export again without creating another sale. The sales table shows the original TXT/PDF format; older sales without a recorded format show a dash. To print, open the saved PDF or retrieve the sale and use **Print List**.
 
@@ -84,11 +107,11 @@ Review the total and paginated preview, then choose **Return all matching cards*
 ## 6. Retrieve and export a sale file
 
 1. Open **Sales & Printing**.
-2. Search by company, source, or file number; optionally set a start and end date.
+2. Search by company, sale supplier, or file number; optionally set a start and end date.
 3. Select **Retrieve / Print** on a sale row to display its cards.
 4. Choose TXT, CSV, Excel, or PDF. A system dialog lets you choose where to save the export.
 
-Export filenames use available details such as company, source, file number, and date. TXT exports contain only **Pin, Serial, Company**, one row per card, including when re-exporting a sale. CSV and Excel retain the full card details, including Card ID, category, source, file number, sale date, and batch. PDFs show cards in a print-friendly layout. Use **Print List** to send the displayed list to the system printer.
+Export filenames use available details such as company, sale supplier, file number, and date. TXT exports contain only **Pin, Serial, Company**, one row per card, including when re-exporting a sale. CSV and Excel use separate **Supplier** (per card) and **SaleSupplier** columns, along with Card ID, category, file number, sale date, and batch. PDFs show the sale supplier in the sale details and each card's supplier on the card. Use **Print List** to send the displayed list to the system printer. Previously recorded sale source values remain available as sale suppliers.
 
 ## 7. Reports and date comparisons
 
