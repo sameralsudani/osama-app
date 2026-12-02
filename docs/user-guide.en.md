@@ -63,6 +63,8 @@ Open **Orders** to track supplier receipts separately from customer sales.
 3. Open **Orders** to search and review these orders. Manual order creation is not available. **Import Cards** on this page takes you back to the upload workflow.
 4. **Export CSV summary** saves the displayed order's number, company, category, quantity, order date, status, and batch. It does not export PINs, create a sale, or change card status. Cancelling the save dialog changes nothing.
 
+Use **Delete order** to permanently remove an order and all its linked cards after reviewing the count and confirming. Orders containing any card that has ever been sold cannot be deleted, even if the card was returned; sales history remains intact. Create a backup before deleting. Pending or cancelled orders with no linked cards can also be deleted.
+
 Pending orders created previously retain their **Receive cards** and **Cancel order** actions. Receiving those older orders still requires exactly the expected category and quantity, without duplicates or invalid cards.
 
 Existing batches appear as Completed orders, grouped by supplier, category, and batch, using the earliest recorded import date. Older cards without a batch are grouped by supplier, category, and import date. Unknown supplier/batch values display a dash. Ordinary imports also create Completed orders for the cards actually inserted, excluding skipped duplicates/invalid rows. Order quantities and card associations remain unchanged after sales and returns.
@@ -70,6 +72,8 @@ Existing batches appear as Completed orders, grouped by supplier, category, and 
 ## 4. Browse and search inventory
 
 Open **Inventory & Search**. Search by Card ID, serial number, PIN, or Print ID; partial values are accepted. Filter the results by status (available/sold) and category.
+
+Card PINs in the app's tables are masked except for their last four digits. Search still uses the full PIN, and exported files and printed lists contain the full PIN; protect them accordingly.
 
 The table displays 25 cards per page by default. Pagination controls above and below the table let you choose 25, 50, or 100 cards per page, move to the previous/next page, or jump directly to a page. The bottom pagination stays visible while scrolling the inventory. Changing search, filters, or page size returns to the first page. Only available cards can be selected. Selections remain in place when moving between pages. **Record sale & export TXT** and **Record sale & export PDF** ask for the recipient and sale date, record the cards as sold, then open a save dialog for the chosen format. If you cancel the save dialog or saving fails, the sale remains recorded. **Export CSV** exports a spreadsheet-friendly file without changing card status.
 
@@ -86,7 +90,7 @@ Selected cards change to **Sold**, and the app creates a sale record with a file
 
 Open **Bulk Sale**. Choose a category, enter the quantity (for example, 100), recipient company, optional sale supplier, and sale date. Select **TXT** or **PDF** under **Sale export format**. The form shows the available count for that category. Choose **Confirm sale & save TXT/PDF**.
 
-The app selects exactly that many of the oldest available cards (import time, then Card ID), records one sale with its chosen export format, and opens the file save dialog. TXT contains only three comma-separated columns, in this order: **Pin, Serial, Company**, with a header. If stock has changed and there are not enough available cards, nothing is sold. Canceling or failing to save the file leaves the sale recorded; retrieve it from **Sales & Printing** to export again without creating another sale. The sales table shows the original TXT/PDF format; older sales without a recorded format show a dash. To print, open the saved PDF or retrieve the sale and use **Print List**.
+The app selects exactly that many of the oldest available cards (import time, then Card ID), records one sale with its chosen export format, and opens the file save dialog. TXT contains **serial number, PIN, expiration date** in that order, comma-separated and without a header. If stock has changed and there are not enough available cards, nothing is sold. Canceling or failing to save the file leaves the sale recorded; retrieve it from **Sales & Printing** to export again without creating another sale. The sales table shows the original TXT/PDF format; older sales without a recorded format show a dash. To print, open the saved PDF or retrieve the sale and use **Print List**.
 
 ### Return a sold card
 
@@ -111,7 +115,9 @@ Review the total and paginated preview, then choose **Return all matching cards*
 3. Select **Retrieve / Print** on a sale row to display its cards.
 4. Choose TXT, CSV, Excel, or PDF. A system dialog lets you choose where to save the export.
 
-Export filenames use available details such as company, sale supplier, file number, and date. TXT exports contain only **Pin, Serial, Company**, one row per card, including when re-exporting a sale. CSV and Excel use separate **Supplier** (per card) and **SaleSupplier** columns, along with Card ID, category, file number, sale date, and batch. PDFs show the sale supplier in the sale details and each card's supplier on the card. Use **Print List** to send the displayed list to the system printer. Previously recorded sale source values remain available as sale suppliers.
+Export filenames use available details such as company, sale supplier, file number, and date. TXT exports contain **serial number,PIN,expiration date**, one unquoted row per card without a header, including when re-exporting a sale. Lines use LF separators; the final row has no trailing newline. A missing expiration date leaves the third field blank. Invalid serials, PINs, or non-ISO expiration dates cause the export to fail visibly. CSV and Excel use separate **Supplier** (per card) and **SaleSupplier** columns, along with Card ID, category, file number, sale date, and batch. PDFs show the sale supplier in the sale details and each card's supplier on the card. Use **Print List** to send the displayed list to the system printer. Previously recorded sale source values remain available as sale suppliers.
+
+PDFs use one receipt-style card per 53 × 100 mm page, with the category and full PIN centered above the card and sale details. Existing identifiers retain their formats. If the details are too long to fit, the export reports an error instead of clipping them.
 
 ## 7. Reports and date comparisons
 
@@ -125,7 +131,13 @@ Data is stored in `cards.sqlite` under the application’s user-data directory:
 - Windows: `%APPDATA%\Card Inventory`
 - Linux: `~/.config/Card Inventory`
 
-There is currently no in-app backup tool. To back up data, close the app first, then copy the entire application data directory to a safe location. Do not copy the database while the app is running.
+Choose **Back up database** at the top of the app, then select a destination folder. The app creates a uniquely named `.sqlite` snapshot of the current database, including cards, suppliers, orders, and sale history, while the app is open. Cancelling the folder picker creates no backup. The app reports the saved location or an error; repeat the action whenever you want a manual backup.
+
+The daily backup reminder appears in the app. Choose **Choose folder** in the reminder to enable automatic backups and create the first one immediately. The app saves verified snapshots in a `CardFlow-automatic-backups` subfolder and shows the latest location or an error. It attempts another backup 24 hours after the last one while running, or when it next opens if one was missed. Failed attempts are retried while the app is open. The app keeps the seven most recent tracked automatic backups; manual backups are never deleted. If an older tracked file was changed, replaced, or its drive is unavailable, the app reports the problem instead of deleting it. Use **Change folder** to choose another destination.
+
+Choose a secure folder on a separate drive or a trusted cloud-synced location: a backup on the same computer may be lost with it. The backup contains card PINs and other sensitive data, so restrict access and protect it appropriately.
+
+To restore in the installed app, choose **Restore backup**, select a `.sqlite` backup, and confirm the warning. Restore replaces the current data and clears unuploaded files when the app restarts. The app validates the backup and saves a safety copy of the current data in `restore-safety-backups` within the app-data directory; its location is shown after restoration. Keep this copy secure: it is on the same computer and does not protect against device failure. The app only accepts backups with the same database schema as the current app; incompatible or corrupt files are rejected. Cancelling leaves the current data unchanged.
 
 ## 9. Current search limitations
 

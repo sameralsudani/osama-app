@@ -17,10 +17,20 @@ contextBridge.exposeInMainWorld('cardApp', {
   listOrders: (filters) => ipcRenderer.invoke('orders:list', filters),
   createOrder: (order) => ipcRenderer.invoke('orders:create', order),
   cancelOrder: (orderId) => ipcRenderer.invoke('orders:cancel', orderId),
+  deleteOrder: (orderId, expectedCardCount) => ipcRenderer.invoke('orders:delete', orderId, expectedCardCount),
   fulfillOrder: (orderId, cards) => ipcRenderer.invoke('orders:fulfill', orderId, cards),
   listSuppliers: () => ipcRenderer.invoke('suppliers:list'),
   saveSupplier: (supplier) => ipcRenderer.invoke('suppliers:save', supplier),
   setSupplierActive: (supplierId, active) => ipcRenderer.invoke('suppliers:set-active', supplierId, active),
+  backupDatabase: () => ipcRenderer.invoke('database:backup'),
+  getAutomaticBackupStatus: () => ipcRenderer.invoke('database:automatic-backup-status'),
+  configureAutomaticBackup: () => ipcRenderer.invoke('database:configure-automatic-backup'),
+  onAutomaticBackupStatus: (listener) => {
+    const handler = (_event, status) => listener(status);
+    ipcRenderer.on('database:automatic-backup-status', handler);
+    return () => ipcRenderer.removeListener('database:automatic-backup-status', handler);
+  },
+  restoreDatabase: (language) => ipcRenderer.invoke('database:restore', language),
   saveFile: (payload) => ipcRenderer.invoke('files:save', payload),
   savePdf: (payload) => ipcRenderer.invoke('files:save-pdf', payload),
 });

@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { createDatabase } = require('./database.cjs');
+const { createBackup, restoreBackup } = require('./backup.cjs');
 const Database = require('better-sqlite3');
 
 function withDatabase(run) {
@@ -16,6 +17,192 @@ function withDatabase(run) {
     fs.rmSync(directory, { recursive: true, force: true });
   }
 }
+
+test('backs up a live WAL database with cards, suppliers, orders and sales', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'card-backup-'));
+  const database = createDatabase(path.join(directory, 'cards.sqlite'));
+  let snapshot;
+  try {
+    const supplier = database.saveSupplier({ name: 'Backup supplier', notes: 'Saved note' });
+    database.importCards([
+      { serial: '12345678901', pin: '01234567890123', category: 'EV5' },
+      { serial: '12345678902', pin: '01234567890124', category: 'EV5' },
+    ], { supplierId: supplier.id, batch: 'BATCH-1' });
+    database.recordSale({ cardIds: [1], company: 'Buyer', source: 'Sale supplier', saleDate: '2026-12-01' });
+    const backupPath = await createBackup(database, directory);
+    const secondBackupPath = await createBackup(database, directory);
+    assert.notEqual(backupPath, secondBackupPath);
+    assert.match(path.basename(backupPath), /^CardFlow-backup-.*\.sqlite$/);
+    database.returnCard(1);
+    snapshot = new Database(backupPath, { readonly: true });
+    assert.equal(snapshot.pragma('integrity_check', { simple: true }), 'ok');
+    assert.equal(snapshot.prepare('SELECT COUNT(*) AS count FROM cards').get().count, 2);
+    assert.equal(snapshot.prepare("SELECT COUNT(*) AS count FROM cards WHERE status = 'sold'").get().count, 1);
+    assert.equal(snapshot.prepare('SELECT COUNT(*) AS count FROM sales').get().count, 1);
+    assert.equal(snapshot.prepare('SELECT COUNT(*) AS count FROM sale_cards').get().count, 1);
+    assert.equal(snapshot.prepare('SELECT COUNT(*) AS count FROM supplier_orders').get().count, 1);
+    assert.equal(snapshot.prepare('SELECT notes FROM suppliers WHERE id = ?').get(supplier.id).notes, 'Saved note');
+    assert.equal(snapshot.pragma('foreign_key_check').length, 0);
+    assert.equal(database.getDashboard().sold, 0);
+    await assert.rejects(database.backup(path.join(directory, 'missing', 'backup.sqlite')), /directory does not exist/);
+  } finally {
+    snapshot?.close();
+    database.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('backup failure removes only the incomplete snapshot and reports the error', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'card-backup-error-'));
+  try {
+    const original = path.join(directory, 'keep.sqlite');
+    fs.writeFileSync(original, 'keep');
+    await assert.rejects(createBackup({ backup: async () => { throw new Error('Simulated backup failure'); } }, directory), /Simulated backup failure/);
+    assert.deepEqual(fs.readdirSync(directory), ['keep.sqlite']);
+    assert.equal(fs.readFileSync(original, 'utf8'), 'keep');
+    await assert.rejects(createBackup({ backup: async () => {} }, path.join(directory, 'missing')), /ENOENT/);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('restores a validated backup into a live database and keeps the pre-restore safety copy', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'card-restore-'));
+  const databasePath = path.join(directory, 'current.sqlite');
+  const current = createDatabase(databasePath);
+  let restored;
+  let safety;
+  try {
+    current.importCards([{ serial: '12345678901', pin: '01234567890123', category: 'EV5' }], { supplier: 'First supplier' });
+    const backupPath = await createBackup(current, directory);
+    current.importCards([{ serial: '12345678902', pin: '01234567890124', category: 'EV2' }], { supplier: 'Second supplier' });
+    current.recordSale({ cardIds: [2], company: 'Buyer', saleDate: '2026-12-01' });
+    const result = await restoreBackup(current, databasePath, backupPath, path.join(directory, 'safety'));
+    assert.ok(fs.existsSync(backupPath));
+    assert.equal(result.incompleteCleanupPath, undefined);
+    safety = new Database(result.safetyPath, { readonly: true });
+    assert.equal(safety.prepare('SELECT COUNT(*) AS count FROM cards').get().count, 2);
+    assert.equal(safety.prepare('SELECT COUNT(*) AS count FROM sales').get().count, 1);
+    safety.close();
+    safety = null;
+    assert.equal(current.getDashboard().total, 1);
+    assert.equal(current.listSales().length, 0);
+    assert.deepEqual(fs.readdirSync(path.join(directory, 'safety')).filter((name) => name.endsWith('.sqlite')), [path.basename(result.safetyPath)]);
+    current.close();
+    restored = createDatabase(databasePath);
+    assert.equal(restored.getDashboard().total, 1);
+    assert.equal(restored.listSuppliers()[0].name, 'First supplier');
+  } finally {
+    safety?.close();
+    if (restored) restored.close(); else current.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('restore rejects invalid or current database files without replacing current data', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'card-restore-invalid-'));
+  const databasePath = path.join(directory, 'current.sqlite');
+  const database = createDatabase(databasePath);
+  try {
+    database.importCards([{ serial: '12345678901', pin: '01234567890123', category: 'EV5' }]);
+    const safety = path.join(directory, 'safety');
+    const invalid = path.join(directory, 'invalid.sqlite');
+    const other = new Database(invalid);
+    other.exec('CREATE TABLE unrelated (id INTEGER)');
+    other.close();
+    await assert.rejects(restoreBackup(database, databasePath, invalid, safety), /not a compatible CardFlow backup/);
+    assert.deepEqual(fs.readdirSync(safety), []);
+    const corrupt = path.join(directory, 'corrupt.sqlite');
+    fs.writeFileSync(corrupt, 'not a sqlite database');
+    await assert.rejects(restoreBackup(database, databasePath, corrupt, safety));
+    await assert.rejects(restoreBackup(database, databasePath, databasePath, safety), /current database/);
+    assert.equal(database.getDashboard().total, 1);
+  } finally {
+    database.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('restore rejects different schemas and stops if the safety backup fails', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'card-restore-safety-'));
+  const databasePath = path.join(directory, 'current.sqlite');
+  const database = createDatabase(databasePath);
+  try {
+    database.importCards([{ serial: '12345678901', pin: '01234567890123', category: 'EV5' }]);
+    const backupPath = await createBackup(database, directory);
+    const incompatiblePath = await createBackup(database, directory);
+    const incompatible = new Database(incompatiblePath);
+    incompatible.exec('ALTER TABLE cards ADD COLUMN future_column TEXT');
+    incompatible.close();
+    const safety = path.join(directory, 'safety');
+    await assert.rejects(restoreBackup(database, databasePath, incompatiblePath, safety), /schema differs/);
+    await assert.rejects(
+      restoreBackup({ backup: async () => { throw new Error('safety backup failed'); } }, databasePath, backupPath, safety),
+      /safety backup failed/
+    );
+    assert.equal(database.getDashboard().total, 1);
+    assert.deepEqual(fs.readdirSync(safety).filter((name) => name.endsWith('.sqlite')), []);
+  } finally {
+    database.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('restore accepts equivalent schemas created by older migrations', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'card-restore-migrated-'));
+  const oldPath = path.join(directory, 'old.sqlite');
+  const currentPath = path.join(directory, 'current.sqlite');
+  let old = createDatabase(oldPath);
+  const current = createDatabase(currentPath);
+  try {
+    old.importCards([{ serial: '12345678901', pin: '01234567890123', category: 'EV5' }]);
+    old.close();
+    old = null;
+    const legacy = new Database(oldPath);
+    legacy.exec('ALTER TABLE sales DROP COLUMN export_format');
+    legacy.close();
+    old = createDatabase(oldPath);
+    const backupPath = await createBackup(old, directory);
+    await restoreBackup(current, currentPath, backupPath, path.join(directory, 'safety'));
+    assert.equal(current.getDashboard().total, 1);
+  } finally {
+    old?.close();
+    current.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('an interrupted restore rolls back the live database and retains the safety copy', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'card-restore-interrupted-'));
+  const databasePath = path.join(directory, 'current.sqlite');
+  const database = createDatabase(databasePath);
+  const originalBackup = Database.prototype.backup;
+  try {
+    database.importCards([{ serial: '12345678901', pin: '01234567890123', category: 'EV5' }]);
+    const backupPath = await createBackup(database, directory);
+    database.importCards([{ serial: '12345678902', pin: '01234567890124', category: 'EV2' }]);
+    Database.prototype.backup = function (destination, options) {
+      if (destination !== databasePath) return originalBackup.call(this, destination, options);
+      let step = 0;
+      return originalBackup.call(this, destination, { progress: () => {
+        if (step++ === 0) return 1;
+        throw new Error('Simulated interrupted restore');
+      } });
+    };
+    const safety = path.join(directory, 'safety');
+    await assert.rejects(restoreBackup(database, databasePath, backupPath, safety), /Simulated interrupted restore/);
+    assert.equal(database.getDashboard().total, 2);
+    const safetyFiles = fs.readdirSync(safety).filter((name) => name.endsWith('.sqlite'));
+    assert.equal(safetyFiles.length, 1);
+    const safetyDb = new Database(path.join(safety, safetyFiles[0]), { readonly: true });
+    assert.equal(safetyDb.prepare('SELECT COUNT(*) AS count FROM cards').get().count, 2);
+    safetyDb.close();
+  } finally {
+    Database.prototype.backup = originalBackup;
+    database.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 test('imports valid cards, reports invalid rows, and skips duplicate serials', () => {
   withDatabase((database) => {
@@ -127,6 +314,88 @@ test('ordinary imports create completed supplier orders per category for newly a
     database.importCards([{ serial: 'bad', pin: 'invalid', category: 'EV3' }]);
     assert.equal(database.listOrders().length, 2);
   });
+});
+
+test('deleting an order removes only its linked cards and persists across restart', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'delete-order-'));
+  const databasePath = path.join(directory, 'cards.sqlite');
+  let database = createDatabase(databasePath);
+  try {
+    const supplier = database.saveSupplier({ name: 'Supplier' });
+    database.importCards([
+      { serial: '12345678901', pin: '01234567890123', category: 'EV1' },
+      { serial: '12345678902', pin: '01234567890123', category: 'EV1' },
+      { serial: '12345678903', pin: '01234567890123', category: 'EV2' },
+    ], { supplierId: supplier.id, batch: 'BATCH-1' });
+    const order = database.listOrders().find((item) => item.category === 'EV1');
+    assert.equal(order.linkedCardCount, 2);
+    assert.deepEqual(database.deleteOrder(order.id, order.linkedCardCount), { deletedCards: 2 });
+    assert.equal(database.getDashboard().total, 1);
+    assert.equal(database.listOrders().length, 1);
+    assert.equal(database.listSuppliers()[0].totalCards, 1);
+    database.close();
+    database = createDatabase(databasePath);
+    assert.equal(database.listOrders().length, 1);
+    assert.equal(database.listCards().cards[0].serial, '12345678903');
+    assert.throws(() => database.deleteOrder(order.id, 2), /not found/);
+  } finally {
+    database.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('order deletion rejects changed counts and cards with current or past sales', () => {
+  withDatabase((database) => {
+    database.importCards([
+      { serial: '12345678901', pin: '01234567890123', category: 'EV1' },
+      { serial: '12345678902', pin: '01234567890123', category: 'EV1' },
+    ]);
+    const order = database.listOrders()[0];
+    assert.throws(() => database.deleteOrder(order.id, 1), /cards changed/);
+    assert.throws(() => database.deleteOrder(order.id, undefined), /Review the order/);
+    database.recordSale({ cardIds: [1], company: 'Buyer', saleDate: '2026-12-01' });
+    assert.throws(() => database.deleteOrder(order.id, 2), /sales history/);
+    database.returnCard(1);
+    assert.throws(() => database.deleteOrder(order.id, 2), /sales history/);
+    assert.equal(database.getDashboard().total, 2);
+    assert.equal(database.listOrders().length, 1);
+    assert.equal(database.listSales()[0].count, 1);
+    assert.equal(database.getSaleCards(database.listSales()[0].id).cards[0].status, 'returned');
+  });
+});
+
+test('orders without linked cards can be deleted without removing inventory', () => {
+  withDatabase((database) => {
+    database.importCards([{ serial: '12345678901', pin: '01234567890123', category: 'EV1' }]);
+    const pending = database.createOrder({ company: 'Supplier', category: 'EV5', quantity: 3, orderDate: '2026-12-01' });
+    const cancelled = database.createOrder({ company: 'Supplier', category: 'EV2', quantity: 1, orderDate: '2026-12-01' });
+    database.cancelOrder(cancelled.id);
+    for (const order of [pending, cancelled]) {
+      assert.equal(database.listOrders().find((item) => item.id === order.id).linkedCardCount, 0);
+      assert.deepEqual(database.deleteOrder(order.id, 0), { deletedCards: 0 });
+    }
+    assert.equal(database.getDashboard().total, 1);
+    assert.equal(database.listOrders().length, 1);
+  });
+});
+
+test('order deletion rolls back linked card removal if deleting the order fails', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'delete-order-rollback-'));
+  const databasePath = path.join(directory, 'cards.sqlite');
+  const database = createDatabase(databasePath);
+  try {
+    database.importCards([{ serial: '12345678901', pin: '01234567890123', category: 'EV1' }]);
+    const order = database.listOrders()[0];
+    const connection = new Database(databasePath);
+    connection.exec("CREATE TRIGGER reject_order_deletion BEFORE DELETE ON supplier_orders BEGIN SELECT RAISE(ABORT, 'Deletion blocked'); END");
+    connection.close();
+    assert.throws(() => database.deleteOrder(order.id, 1), /Deletion blocked/);
+    assert.equal(database.getDashboard().total, 1);
+    assert.equal(database.listOrders()[0].id, order.id);
+  } finally {
+    database.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('legacy batches become completed orders once and order state persists across restarts', () => {

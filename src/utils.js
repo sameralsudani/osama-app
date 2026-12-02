@@ -2,6 +2,22 @@
 /* eslint-disable no-undef */
 import * as XLSX from 'xlsx';
 
+export const maskPin = (pin) => {
+  const value = String(pin ?? '');
+  return '*'.repeat(Math.max(0, value.length - 4)) + value.slice(-4);
+};
+
+export const formatCardTxt = (cards) => cards.map((card) => {
+  const serial = String(card.serial ?? '');
+  const pin = String(card.pin ?? '');
+  const expiresOn = String(card.expiresOn ?? '');
+  if (!/^\d{10,11}$/.test(serial) || !/^\d{13,18}$/.test(pin) ||
+      (expiresOn && !/^\d{4}-\d{2}-\d{2}$/.test(expiresOn))) {
+    throw new Error('A card has an invalid serial, PIN, or expiration date for TXT export.');
+  }
+  return `${serial},${pin},${expiresOn}`;
+}).join('\n');
+
 export const cardExportRows = (cards, sale = {}) => cards.map((card) => ({
   SerialNumber: card.serial,
   PIN: card.pin,

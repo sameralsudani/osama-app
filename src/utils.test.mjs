@@ -4,9 +4,30 @@ import * as XLSX from 'xlsx';
 import {
   buildExportGroups,
   cardExportRows,
+  formatCardTxt,
+  maskPin,
   parseUploadedSheet,
   parseUploadedTextFile,
 } from './utils.js';
+
+test('masks displayed PINs except their final four digits', () => {
+  assert.equal(maskPin('000223559185459'), '***********5459');
+  assert.equal(maskPin('0123456789012'), '*********9012');
+  assert.equal(maskPin('0000'), '0000');
+  assert.equal(maskPin(''), '');
+  assert.equal(maskPin(null), '');
+});
+
+test('TXT card export uses unquoted serial, PIN, and expiration with LF and no header', () => {
+  const cards = [
+    { serial: '12345678901', pin: '01234567890123', expiresOn: '2028-10-31' },
+    { serial: '12345678902', pin: '00034567890123', expiresOn: '' },
+  ];
+  assert.equal(formatCardTxt(cards), '12345678901,01234567890123,2028-10-31\n12345678902,00034567890123,');
+  assert.equal(formatCardTxt([{ ...cards[0], expiresOn: null }]), '12345678901,01234567890123,');
+  assert.throws(() => formatCardTxt([{ ...cards[0], expiresOn: '31/10/2028' }]), /invalid serial, PIN, or expiration date/);
+  assert.throws(() => formatCardTxt([{ ...cards[0], pin: 'invalid' }]), /invalid serial, PIN, or expiration date/);
+});
 
 test('card exports preserve card suppliers separately from the sale supplier', () => {
   const cards = [
@@ -20,6 +41,7 @@ test('card exports preserve card suppliers separately from the sale supplier', (
   ]);
   assert.ok(rows.every((row) => !('Source' in row)));
   assert.equal(cardExportRows(cards)[0].SaleSupplier, '');
+  assert.deepEqual(rows.map((row) => row.PIN), cards.map((card) => card.pin));
 });
 
 const categoryCases = [

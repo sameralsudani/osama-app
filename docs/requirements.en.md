@@ -11,10 +11,10 @@ This document turns the handwritten notes into a reviewable specification. The i
 5. **Multiple copies:** Support working with multiple files/batches. Clarify whether “multiple copies” means allowing duplicate card records; serial numbers are currently unique and duplicates are rejected.
 6. **Supplier tracking:** Record the supplier from which each batch of cards was received.
 7. **Sales database:** Track each card’s supplier, the company it was sold to, and the sale date.
-8. **Named sales exports:** Name exported sales files after the recipient company and include the company and supplier in the exported data.
+8. **Named sales exports:** Name exported sales files after the recipient company and include the company and supplier in CSV, Excel, and PDF exports.
 9. **Serial-number lookup:** Find a card by its serial number.
 10. **Card credential lookup:** Search by serial number or PIN.
-11. **PDF export:** Generate a PDF that presents card details in a printable card-style layout.
+11. **PDF export:** Generate a PDF with one receipt-style card per 53 × 100 mm page, keeping the existing identifiers and sale details. Report an error if the details cannot fit rather than clipping them.
 12. **Export metadata:** Include quantity, date, recipient company, supplier, file name/number, and batch number in exported files.
 13. **Card recovery:** Find cards by serial number, PIN, or batch number.
 14. **Internal card identifier:** Generate a unique Card ID for every card.
@@ -28,6 +28,12 @@ This document turns the handwritten notes into a reviewable specification. The i
 22. **Supplier orders:** A dedicated Orders tab stores company, one category per order, inserted quantity, import/order date, batch, and status. Successful TXT/Excel/CSV uploads automatically create Completed orders, grouping the same category across selected files and splitting different categories into separate orders. File selection alone, failed uploads, and uploads with no inserted cards must not create orders. Manual order creation is not available. Existing batches appear as Completed orders; previously created Pending orders retain exact-quantity receipt and cancellation support. CSV order-summary export must not create sales or change card status. Preserve order quantities and card associations after sales, returns, and restarts.
 
 23. **Suppliers:** Manage suppliers separately from buyer companies, with unique names, editable notes, reversible deactivation, per-supplier order access, and total/available/sold card counts. Preserve existing contact details when editing suppliers. Replace fixed upload choices with active suppliers; validate active status atomically on import. Preserve supplier identity and history across renames and deactivation. Migrate legacy supplier/source values without creating suppliers from buyer names. Display the sale supplier separately from the supplier on each card; preserve historical sale values.
+24. **Manual database backup:** Allow choosing a destination folder and save a consistent, uniquely named SQLite snapshot while the app is running. Cancel without creating a backup; report the resulting path or any failure. Include cards, suppliers, orders, and sales without exposing PINs in the UI.
+25. **In-app restore:** Select and validate a compatible SQLite backup, warn and require confirmation before replacing data, retain a safety snapshot of current data, report its location, and restart. Cancellation leaves data unchanged.
+26. **Daily backup and reminder:** Show backup status and a daily reminder; allow selecting a destination for verified daily snapshots while the app runs, including catch-up after reopening. Report and retry failures. Retain the seven most recent tracked automatic snapshots without deleting manual or changed files.
+27. **PIN display:** Mask card PINs in the app except for their final four digits; retain full PINs for searching, exports, and printed lists.
+28. **Delete supplier orders:** After confirmation, atomically delete an order and its linked cards. Block deletion if any linked card was ever sold, including returned cards, and preserve sales history. Reject a changed card count.
+29. **TXT sale format:** Export serial number, PIN, and expiration date in that order as unquoted comma-separated rows without a header. Use LF between rows, no trailing newline, and a blank date if unavailable.
 
 ## Current implementation and follow-up
 

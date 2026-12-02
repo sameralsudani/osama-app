@@ -17,6 +17,8 @@ test('known sale validation errors are localized and unknown errors stay visible
   assert.equal(localizeError(new Error('Order import contains invalid or duplicate cards. No cards were imported.'), 'en'), 'Order import contains invalid or duplicate cards. No cards were imported.');
   assert.equal(localizeError(new Error("Error invoking remote method 'suppliers:save': Error: A supplier with this name already exists."), 'ar'), 'يوجد مورد بهذا الاسم بالفعل.');
   assert.equal(localizeError(new Error('This supplier is inactive. Reactivate it before importing cards.'), 'ar'), 'هذا المورد غير نشط. أعد تفعيله قبل استيراد البطاقات.');
+  assert.equal(localizeError(new Error("Error invoking remote method 'orders:delete': Error: Cannot delete an order containing cards with sales history."), 'ar'), 'لا يمكن حذف طلب يحتوي على بطاقات لها سجل مبيعات.');
+  assert.equal(localizeError(new Error('A card has an invalid serial, PIN, or expiration date for TXT export.'), 'ar'), 'تحتوي إحدى البطاقات على رقم تسلسلي أو PIN أو تاريخ انتهاء غير صالح لتصدير TXT.');
 });
 
 test('English count labels use singular forms for one item', () => {

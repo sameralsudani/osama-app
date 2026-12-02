@@ -1,0 +1,124 @@
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const Database = require('better-sqlite3');
+
+const REQUIRED_TABLES = {
+  cards: ['id', 'serial', 'pin', 'category', 'expires_on', 'batch', 'source', 'supplier', 'status', 'sale_id', 'order_id', 'supplier_id', 'imported_at'],
+  sales: ['id', 'file_number', 'company', 'source', 'sale_date', 'export_format', 'created_at'],
+  suppliers: ['id', 'name', 'contact', 'notes', 'active'],
+  supplier_orders: ['id', 'company', 'category', 'quantity', 'order_date', 'status', 'batch', 'supplier_id'],
+  sale_cards: ['sale_id', 'card_id', 'returned_at'],
+  batch_sequences: ['batch_date', 'last_sequence'],
+};
+
+function validateBackup(db, current) {
+  if (db.pragma('integrity_check', { simple: true }) !== 'ok') throw new Error('Backup database failed its integrity check.');
+  if (db.pragma('foreign_key_check').length) throw new Error('Backup database has invalid relationships.');
+  for (const [table, columns] of Object.entries(REQUIRED_TABLES)) {
+    const schema = db.prepare("SELECT type FROM sqlite_master WHERE name = ?").get(table);
+    if (schema?.type !== 'table') throw new Error('Selected file is not a compatible CardFlow backup.');
+    const available = new Set(db.pragma(`table_info(${table})`).map((column) => column.name));
+    if (columns.some((column) => !available.has(column))) throw new Error('Selected file is not a compatible CardFlow backup.');
+  }
+  const schema = (connection) => {
+    const objects = connection.prepare(
+      "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+    ).all();
+    return objects.map((object) => {
+      if (object.type !== 'table') return object;
+      const columns = connection.prepare(
+        'SELECT name, type, "notnull", dflt_value, pk, hidden FROM pragma_table_xinfo(?) ORDER BY name'
+      ).all(object.name);
+      const foreignKeys = connection.prepare(
+        'SELECT "table", "from", "to", on_update, on_delete, match FROM pragma_foreign_key_list(?) ORDER BY "from", "table", "to"'
+      ).all(object.name);
+      const indexes = connection.prepare(
+        'SELECT name, "unique", origin, partial FROM pragma_index_list(?) ORDER BY name'
+      ).all(object.name).map((index) => ({
+        ...index,
+        columns: connection.prepare(
+          'SELECT name, "desc", coll, key FROM pragma_index_xinfo(?) ORDER BY seqno'
+        ).all(index.name),
+      }));
+      const checks = (object.sql.match(/CHECK\s*\([^()]*\)/gi) || [])
+        .map((check) => check.replace(/\s+/g, '').toLowerCase()).sort();
+      return { type: object.type, name: object.name, columns, foreignKeys, indexes, checks };
+    });
+  };
+  if (db.pragma('user_version', { simple: true }) !== current.pragma('user_version', { simple: true }) ||
+      JSON.stringify(schema(db)) !== JSON.stringify(schema(current))) {
+    throw new Error('Backup database schema differs from this app version.');
+  }
+}
+
+async function createBackup(database, directory) {
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const destination = path.join(directory, `CardFlow-backup-${timestamp}-${randomUUID()}.sqlite`);
+  const file = await fs.open(destination, 'wx', 0o600);
+  try {
+    await file.close();
+    await database.backup(destination);
+  } catch (error) {
+    try {
+      await fs.unlink(destination);
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], `Backup failed and the incomplete file could not be removed: ${destination}`);
+    }
+    throw error;
+  }
+  return destination;
+}
+
+async function restoreBackup(database, databasePath, selectedPath, safetyDirectory) {
+  if (await fs.realpath(databasePath) === await fs.realpath(selectedPath)) {
+    throw new Error('Select a backup file, not the current database.');
+  }
+  const selected = new Database(selectedPath, { readonly: true, fileMustExist: true });
+  let stagedPath;
+  try {
+    await fs.mkdir(safetyDirectory, { recursive: true, mode: 0o700 });
+    stagedPath = await createBackup(selected, safetyDirectory);
+  } finally {
+    selected.close();
+  }
+  let staged;
+  let restored = false;
+  let result;
+  let failure;
+  try {
+    staged = new Database(stagedPath, { readonly: true, fileMustExist: true });
+    const currentPageSize = new Database(databasePath, { readonly: true, fileMustExist: true });
+    try {
+      validateBackup(staged, currentPageSize);
+      if (staged.pragma('page_size', { simple: true }) !== currentPageSize.pragma('page_size', { simple: true })) {
+        throw new Error('Backup database page size is incompatible with the current database.');
+      }
+    } finally {
+      currentPageSize.close();
+    }
+    const safetyPath = await createBackup(database, safetyDirectory);
+    try {
+      await staged.backup(databasePath);
+    } catch (error) {
+      throw new Error(`Restore failed. The safety backup is saved at ${safetyPath}: ${error.message}`, { cause: error });
+    }
+    restored = true;
+    result = { safetyPath };
+  } catch (error) {
+    failure = error;
+  } finally {
+    staged?.close();
+    try {
+      for (const suffix of ['', '-wal', '-shm']) await fs.rm(`${stagedPath}${suffix}`, { force: true });
+    } catch (error) {
+      if (failure) failure = new AggregateError([failure, error], `Restore failed and temporary backup cleanup failed at ${stagedPath}: ${failure.message}`);
+      else if (restored) result.incompleteCleanupPath = stagedPath;
+      else failure = error;
+    }
+  }
+  if (failure) throw failure;
+  return result;
+}
+
+module.exports = { createBackup, restoreBackup };

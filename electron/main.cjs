@@ -2,18 +2,41 @@ const { app, BrowserWindow, dialog, ipcMain } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createDatabase } = require('./database.cjs');
+const { createBackup, restoreBackup } = require('./backup.cjs');
+const { createAutomaticBackupManager } = require('./automatic-backup.cjs');
+const { buildCardPdfHtml } = require('./card-pdf.cjs');
 
 let mainWindow;
 let database;
+let backupInProgress = false;
+let restoreInProgress = false;
+let activeOperations = 0;
+let automaticBackup;
+let automaticBackupTimer;
+let nextAutomaticAttempt = 0;
 
-const escapeHtml = (value) =>
-  String(value ?? '').replace(/[&<>"']/g, (character) => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;',
-  })[character]);
+function publishAutomaticBackupStatus() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('database:automatic-backup-status', automaticBackup.status());
+  }
+}
+
+async function runAutomaticBackup() {
+  if (backupInProgress || restoreInProgress || activeOperations || Date.now() < nextAutomaticAttempt) return;
+  backupInProgress = true;
+  try {
+    const operation = automaticBackup.run();
+    publishAutomaticBackupStatus();
+    await operation;
+    nextAutomaticAttempt = 0;
+  } catch (error) {
+    console.error('Automatic database backup failed:', error);
+    nextAutomaticAttempt = Date.now() + 15 * 60 * 1000;
+  } finally {
+    backupInProgress = false;
+    publishAutomaticBackupStatus();
+  }
+}
 
 function createWindow() {
   const iconPath = path.join(
@@ -38,6 +61,9 @@ function createWindow() {
     },
   });
 
+  mainWindow.on('close', (event) => {
+    if (restoreInProgress || backupInProgress) event.preventDefault();
+  });
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   if (app.isPackaged) {
     mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
@@ -47,29 +73,151 @@ function createWindow() {
 }
 
 function registerHandlers() {
-  ipcMain.handle('cards:dashboard', () => database.getDashboard());
-  ipcMain.handle('cards:list', (_event, filters) => database.listCards(filters));
-  ipcMain.handle('cards:by-ids', (_event, ids) => database.getCardsByIds(ids));
-  ipcMain.handle('cards:reserve-batch-number', () => database.reserveBatchNumber());
-  ipcMain.handle('cards:import', (_event, cards, metadata) =>
+  const handle = (channel, handler) => ipcMain.handle(channel, async (...args) => {
+    if (restoreInProgress) throw new Error('A database restore is in progress.');
+    activeOperations += 1;
+    try {
+      return await handler(...args);
+    } finally {
+      activeOperations -= 1;
+    }
+  });
+  handle('cards:dashboard', () => database.getDashboard());
+  handle('cards:list', (_event, filters) => database.listCards(filters));
+  handle('cards:by-ids', (_event, ids) => database.getCardsByIds(ids));
+  handle('cards:reserve-batch-number', () => database.reserveBatchNumber());
+  handle('cards:import', (_event, cards, metadata) =>
     database.importCards(cards, metadata)
   );
-  ipcMain.handle('cards:sell', (_event, sale) => database.recordSale(sale));
-  ipcMain.handle('cards:bulk-sell', (_event, sale) => database.recordBulkSale(sale));
-  ipcMain.handle('cards:return', (_event, cardId) => database.returnCard(cardId));
-  ipcMain.handle('cards:bulk-return', (_event, cardIds) => database.returnCards(cardIds));
-  ipcMain.handle('cards:return-range', (_event, request) => database.returnCardsByRange(request));
-  ipcMain.handle('sales:list', (_event, filters) => database.listSales(filters));
-  ipcMain.handle('sales:cards', (_event, saleId) => database.getSaleCards(saleId));
-  ipcMain.handle('orders:list', (_event, filters) => database.listOrders(filters));
-  ipcMain.handle('orders:create', (_event, order) => database.createOrder(order));
-  ipcMain.handle('orders:cancel', (_event, orderId) => database.cancelOrder(orderId));
-  ipcMain.handle('orders:fulfill', (_event, orderId, cards) => database.fulfillOrder(orderId, cards));
-  ipcMain.handle('suppliers:list', () => database.listSuppliers());
-  ipcMain.handle('suppliers:save', (_event, supplier) => database.saveSupplier(supplier));
-  ipcMain.handle('suppliers:set-active', (_event, supplierId, active) => database.setSupplierActive(supplierId, active));
+  handle('cards:sell', (_event, sale) => database.recordSale(sale));
+  handle('cards:bulk-sell', (_event, sale) => database.recordBulkSale(sale));
+  handle('cards:return', (_event, cardId) => database.returnCard(cardId));
+  handle('cards:bulk-return', (_event, cardIds) => database.returnCards(cardIds));
+  handle('cards:return-range', (_event, request) => database.returnCardsByRange(request));
+  handle('sales:list', (_event, filters) => database.listSales(filters));
+  handle('sales:cards', (_event, saleId) => database.getSaleCards(saleId));
+  handle('orders:list', (_event, filters) => database.listOrders(filters));
+  handle('orders:create', (_event, order) => database.createOrder(order));
+  handle('orders:cancel', (_event, orderId) => database.cancelOrder(orderId));
+  handle('orders:delete', (_event, orderId, expectedCardCount) => database.deleteOrder(orderId, expectedCardCount));
+  handle('orders:fulfill', (_event, orderId, cards) => database.fulfillOrder(orderId, cards));
+  handle('suppliers:list', () => database.listSuppliers());
+  handle('suppliers:save', (_event, supplier) => database.saveSupplier(supplier));
+  handle('suppliers:set-active', (_event, supplierId, active) => database.setSupplierActive(supplierId, active));
 
-  ipcMain.handle('files:save', async (_event, { fileName, extension, data }) => {
+  handle('database:backup', async () => {
+    if (backupInProgress) throw new Error('A database backup is already in progress.');
+    backupInProgress = true;
+    try {
+      const result = await dialog.showOpenDialog(mainWindow, {
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      if (result.canceled) return { canceled: true };
+      if (result.filePaths.length !== 1) throw new Error('No backup folder was selected.');
+      const destination = await createBackup(database, result.filePaths[0]);
+      return { canceled: false, filePath: destination };
+    } finally {
+      backupInProgress = false;
+    }
+  });
+
+  handle('database:automatic-backup-status', () => automaticBackup.status());
+
+  handle('database:configure-automatic-backup', async () => {
+    if (backupInProgress) throw new Error('A database backup is already in progress.');
+    backupInProgress = true;
+    try {
+      const selection = await dialog.showOpenDialog(mainWindow, {
+        properties: ['openDirectory', 'createDirectory'],
+        ...(automaticBackup.status().directory ? { defaultPath: automaticBackup.status().directory } : {}),
+      });
+      if (selection.canceled) return { canceled: true };
+      if (selection.filePaths.length !== 1) throw new Error('No backup folder was selected.');
+      await automaticBackup.configure(selection.filePaths[0]);
+      const operation = automaticBackup.run();
+      publishAutomaticBackupStatus();
+      await operation;
+      nextAutomaticAttempt = 0;
+      return { canceled: false, status: automaticBackup.status() };
+    } catch (error) {
+      nextAutomaticAttempt = Date.now() + 15 * 60 * 1000;
+      throw error;
+    } finally {
+      backupInProgress = false;
+      publishAutomaticBackupStatus();
+    }
+  });
+
+  ipcMain.handle('database:restore', async (_event, language) => {
+    if (restoreInProgress) throw new Error('A database restore is already in progress.');
+    if (backupInProgress) throw new Error('Wait for the current database backup to finish.');
+    if (activeOperations) throw new Error('Wait for the current operation to finish before restoring.');
+    if (!['ar', 'en'].includes(language)) throw new Error('Invalid application language.');
+    restoreInProgress = true;
+    try {
+      const selection = await dialog.showOpenDialog(mainWindow, {
+        properties: ['openFile'],
+        filters: [{ name: 'SQLite', extensions: ['sqlite', 'db'] }],
+      });
+      if (selection.canceled) return { canceled: true };
+      if (selection.filePaths.length !== 1) throw new Error('No backup file was selected.');
+      const english = language === 'en';
+      const confirmation = await dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        title: english ? 'Restore database' : 'استعادة قاعدة البيانات',
+        message: english ? 'Replace the current data with this backup?' : 'هل تريد استبدال البيانات الحالية بهذه النسخة الاحتياطية؟',
+        detail: english
+          ? 'Changes made after the backup will no longer be in the active database. A safety backup of the current data will be saved first. The app will restart and any unuploaded files will be cleared.'
+          : 'لن تبقى التغييرات التي أُجريت بعد النسخة الاحتياطية في قاعدة البيانات النشطة. ستُحفظ نسخة أمان من البيانات الحالية أولًا. سيُعاد تشغيل التطبيق وستُزال الملفات التي لم تُرفع.',
+        buttons: english ? ['Cancel', 'Restore and restart'] : ['إلغاء', 'استعادة وإعادة التشغيل'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (confirmation.response !== 1) return { canceled: true };
+      const databasePath = path.join(app.getPath('userData'), 'cards.sqlite');
+      const result = await restoreBackup(database, databasePath, selection.filePaths[0], path.join(app.getPath('userData'), 'restore-safety-backups'));
+      const cleanupWarning = result.incompleteCleanupPath
+        ? (english ? `\nTemporary file cleanup failed; remove this file and its SQLite sidecars securely: ${result.incompleteCleanupPath}` : `\nتعذر حذف ملف مؤقت؛ احذف هذا الملف وملفات SQLite المرافقة له بأمان: ${result.incompleteCleanupPath}`)
+        : '';
+      const completionDetail = (english ? `Safety backup of your previous data: ${result.safetyPath}` : `نسخة أمان من البيانات السابقة: ${result.safetyPath}`) + cleanupWarning;
+      try {
+        await dialog.showMessageBox(mainWindow, {
+          type: result.incompleteCleanupPath ? 'warning' : 'info',
+          title: english ? 'Restore complete' : 'اكتملت الاستعادة',
+          message: english ? 'The data was restored. The app will restart.' : 'تمت استعادة البيانات. سيُعاد تشغيل التطبيق.',
+          detail: completionDetail,
+          buttons: ['OK'],
+        });
+      } catch (error) {
+        console.error('Restore succeeded but the completion dialog failed:', error);
+        dialog.showErrorBox(english ? 'Restore complete' : 'اكتملت الاستعادة', completionDetail);
+      }
+      try {
+        app.relaunch();
+      } catch (error) {
+        console.error('Restore succeeded but the app could not restart:', error);
+        dialog.showErrorBox(english ? 'Restart required' : 'يلزم إعادة التشغيل',
+          (english ? 'Data was restored, but the app could not restart. Close and reopen it.\n' : 'تمت استعادة البيانات، لكن تعذرت إعادة تشغيل التطبيق. أغلق التطبيق وافتحه مجددًا.\n') + completionDetail);
+        mainWindow.reload();
+        return { canceled: false };
+      }
+      try {
+        database.close();
+      } catch (error) {
+        console.error('Restore succeeded but the database could not be closed cleanly:', error);
+        dialog.showErrorBox(english ? 'Database close warning' : 'تحذير عند إغلاق قاعدة البيانات',
+          (english ? 'The data was restored, but the database did not close cleanly. Verify the data after restart.\n' : 'تمت استعادة البيانات، لكن لم تُغلق قاعدة البيانات بشكل سليم. تحقق من البيانات بعد إعادة التشغيل.\n') + completionDetail);
+      }
+      database = null;
+      app.exit(0);
+      return { canceled: false };
+    } finally {
+      restoreInProgress = false;
+    }
+  });
+
+  handle('files:save', async (_event, { fileName, extension, data }) => {
     const result = await dialog.showSaveDialog(mainWindow, {
       defaultPath: path.basename(fileName),
       filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
@@ -79,69 +227,12 @@ function registerHandlers() {
     return { canceled: false, filePath: result.filePath };
   });
 
-  ipcMain.handle('files:save-pdf', async (_event, { fileName, title, sale, cards, language }) => {
+  handle('files:save-pdf', async (_event, { fileName, title, sale, cards, language }) => {
     if (!Array.isArray(cards) || !cards.length) {
       throw new Error('There are no cards to export.');
     }
 
-    const isEnglish = language === 'en';
-    const direction = isEnglish ? 'ltr' : 'rtl';
-    const labels = isEnglish
-      ? {
-          serial: 'SERIAL NUMBER',
-          pin: 'PIN',
-          expiration: 'EXPIRATION',
-          batch: 'BATCH',
-          supplier: 'SUPPLIER',
-          company: 'Company',
-          saleSupplier: 'Sale supplier',
-          date: 'Date',
-          printId: 'Print ID',
-          quantity: 'Cards',
-          fallbackTitle: 'Card list',
-        }
-      : {
-          serial: 'الرقم التسلسلي',
-          pin: 'PIN',
-          expiration: 'تاريخ الانتهاء',
-          batch: 'الدفعة',
-          supplier: 'المورد',
-          company: 'الشركة',
-          saleSupplier: 'مورد البيع',
-          date: 'التاريخ',
-          printId: 'رقم الطباعة',
-          quantity: 'الكمية',
-          fallbackTitle: 'قائمة البطاقات',
-        };
-    const rows = cards.map((card) => `
-      <article class="card">
-        <div class="brand">CARD INVENTORY <span>${escapeHtml(card.cardId)}</span></div>
-        <div class="category">${escapeHtml(card.category)}</div>
-        <div class="details">
-          <div><small>${labels.serial}</small><strong>${escapeHtml(card.serial)}</strong></div>
-          <div><small>${labels.pin}</small><strong>${escapeHtml(card.pin)}</strong></div>
-          <div><small>${labels.expiration}</small><strong>${escapeHtml(card.expiresOn || '—')}</strong></div>
-          <div><small>${labels.batch}</small><strong>${escapeHtml(card.batch || '—')}</strong></div>
-          <div><small>${labels.supplier}</small><strong>${escapeHtml(card.supplier || '—')}</strong></div>
-        </div>
-      </article>
-    `).join('');
-    const saleDetails = sale ? `
-      <p class="meta">${labels.company}: ${escapeHtml(sale.company)} &nbsp; | &nbsp; ${labels.saleSupplier}: ${escapeHtml(sale.source || '—')}
-        &nbsp; | &nbsp; ${labels.date}: ${escapeHtml(sale.saleDate)} &nbsp; | &nbsp; ${labels.printId}: ${escapeHtml(sale.fileNumber)}
-        &nbsp; | &nbsp; ${labels.quantity}: ${cards.length}</p>
-    ` : '';
-    const html = `<!doctype html><html lang="${isEnglish ? 'en' : 'ar'}" dir="${direction}"><meta charset="utf-8">
-      <style>
-        *{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#14213d;padding:24px;direction:${direction}}
-        h1{font-size:20px;margin:0 0 8px}.meta{font-size:11px;color:#667085;margin:0 0 18px}
-        .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-        .card{border:1px solid #d8deea;border-radius:12px;padding:14px;break-inside:avoid}
-        .brand{font-size:10px;font-weight:bold;color:#6b7280;display:flex;justify-content:space-between}
-        .category{font-size:18px;font-weight:bold;color:#6246a5;margin:12px 0}
-        .details{display:grid;gap:8px}.details div{display:flex;justify-content:space-between;gap:12px}
-        small{font-size:9px;color:#667085;text-align:start}strong{font-size:11px;direction:ltr}
-      </style><h1>${escapeHtml(title || labels.fallbackTitle)}</h1>${saleDetails}<section class="grid">${rows}</section></html>`;
+    const html = buildCardPdfHtml({ title, sale, cards, language });
 
     const result = await dialog.showSaveDialog(mainWindow, {
       defaultPath: path.basename(fileName),
@@ -155,10 +246,15 @@ function registerHandlers() {
     });
     try {
       await pdfWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      const hasOverflow = await pdfWindow.webContents.executeJavaScript(
+        `Array.from(document.querySelectorAll('.receipt')).some((receipt) => receipt.scrollHeight > receipt.clientHeight || receipt.scrollWidth > receipt.clientWidth)`
+      );
+      if (hasOverflow) throw new Error('Card details are too long to fit on a receipt-sized PDF page.');
       const buffer = await pdfWindow.webContents.printToPDF({
         printBackground: true,
-        pageSize: 'A4',
-        margins: { top: 0.35, bottom: 0.35, left: 0.35, right: 0.35 },
+        pageSize: { width: 53000, height: 100000 },
+        margins: { top: 0, bottom: 0, left: 0, right: 0 },
+        preferCSSPageSize: true,
       });
       await fs.writeFile(result.filePath, buffer);
     } finally {
@@ -168,21 +264,46 @@ function registerHandlers() {
   });
 }
 
-app.whenReady().then(() => {
-  app.setName('Card Inventory');
-  if (!app.isPackaged && process.platform === 'darwin') {
-    app.dock.setIcon(path.join(__dirname, '..', 'public', 'app-icon.png'));
-  }
-  database = createDatabase(path.join(app.getPath('userData'), 'cards.sqlite'));
-  registerHandlers();
-  createWindow();
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
   });
-});
+  app.whenReady().then(async () => {
+    app.setName('Card Inventory');
+    if (!app.isPackaged && process.platform === 'darwin') {
+      app.dock.setIcon(path.join(__dirname, '..', 'public', 'app-icon.png'));
+    }
+    database = createDatabase(path.join(app.getPath('userData'), 'cards.sqlite'));
+    automaticBackup = createAutomaticBackupManager(database, path.join(app.getPath('userData'), 'automatic-backup-settings.json'));
+    try {
+      await automaticBackup.load();
+    } catch (error) {
+      console.error('Unable to load automatic backup settings:', error);
+    }
+    registerHandlers();
+    createWindow();
+    void runAutomaticBackup();
+    automaticBackupTimer = setInterval(() => { void runAutomaticBackup(); }, 60 * 1000);
 
-app.on('before-quit', () => database?.close());
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  });
+}
+
+app.on('before-quit', (event) => {
+  if (restoreInProgress || backupInProgress) {
+    event.preventDefault();
+    return;
+  }
+  clearInterval(automaticBackupTimer);
+  database?.close();
+});
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });

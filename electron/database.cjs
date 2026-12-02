@@ -369,6 +369,21 @@ function createDatabase(databasePath) {
     return getOrder(orderId);
   });
 
+  const deleteOrder = db.transaction((orderId, expectedCardCount) => {
+    getOrder(orderId);
+    if (!Number.isSafeInteger(expectedCardCount) || expectedCardCount < 0) {
+      throw new Error('Review the order and card count before deleting.');
+    }
+    const count = db.prepare('SELECT COUNT(*) AS count FROM cards WHERE order_id = ?').get(orderId).count;
+    if (count !== expectedCardCount) throw new Error('Order cards changed. Refresh the orders list and try again.');
+    const sold = db.prepare("SELECT 1 FROM cards WHERE order_id = ? AND (status = 'sold' OR sale_id IS NOT NULL) LIMIT 1").get(orderId);
+    const history = db.prepare('SELECT 1 FROM sale_cards sc JOIN cards c ON c.id = sc.card_id WHERE c.order_id = ? LIMIT 1').get(orderId);
+    if (sold || history) throw new Error('Cannot delete an order containing cards with sales history.');
+    db.prepare('DELETE FROM cards WHERE order_id = ?').run(orderId);
+    db.prepare('DELETE FROM supplier_orders WHERE id = ?').run(orderId);
+    return { deletedCards: count };
+  });
+
   const fulfillOrder = db.transaction((orderId, cards) => {
     const order = requirePendingOrder(orderId);
     if (!Array.isArray(cards) || cards.length !== order.quantity) {
@@ -405,7 +420,8 @@ function createDatabase(databasePath) {
       params.supplierId = supplierId;
     }
     return db.prepare(`
-      SELECT ${ORDER_FIELDS_SQL} FROM supplier_orders o
+      SELECT ${ORDER_FIELDS_SQL}, (SELECT COUNT(*) FROM cards c WHERE c.order_id = o.id) AS linkedCardCount
+      FROM supplier_orders o
       LEFT JOIN suppliers sp ON sp.id = o.supplier_id
       ${conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''}
       ORDER BY o.order_date DESC, o.id DESC
@@ -684,6 +700,7 @@ function createDatabase(databasePath) {
 
   return {
     close: () => db.close(),
+    backup: (destination) => db.backup(destination),
     getDashboard,
     getCardsByIds,
     getSaleCards,
@@ -694,6 +711,7 @@ function createDatabase(databasePath) {
     setSupplierActive: (supplierId, active) => setSupplierActive.immediate(supplierId, active),
     createOrder: (order) => createOrder.immediate(order),
     cancelOrder: (orderId) => cancelOrder.immediate(orderId),
+    deleteOrder: (orderId, expectedCardCount) => deleteOrder.immediate(orderId, expectedCardCount),
     fulfillOrder: (orderId, cards) => fulfillOrder.immediate(orderId, cards),
     listCards,
     listSales,

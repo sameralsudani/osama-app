@@ -21,7 +21,7 @@ import {
 import * as XLSX from 'xlsx';
 import { getNextLanguage, localizeError, messages } from './i18n.js';
 import { getImportOrders, removeUploadedCategory } from './import-queue.js';
-import { cardExportRows, parseUploadedSheet, parseUploadedTextFile } from './utils.js';
+import { cardExportRows, formatCardTxt, maskPin, parseUploadedSheet, parseUploadedTextFile } from './utils.js';
 import './App.css';
 
 const today = () => {
@@ -89,6 +89,10 @@ function App() {
   const inventoryRequest = useRef(0);
   const [selectedIds, setSelectedIds] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [backingUp, setBackingUp] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [automaticBackup, setAutomaticBackup] = useState(null);
+  const [configuringBackup, setConfiguringBackup] = useState(false);
   const [loadingImportFiles, setLoadingImportFiles] = useState(false);
   const [uploadingImportId, setUploadingImportId] = useState(null);
   const [notice, setNotice] = useState(null);
@@ -243,6 +247,28 @@ function App() {
     return () => clearTimeout(timeout);
   }, [notice]);
 
+  useEffect(() => {
+    if (!window.cardApp) return undefined;
+    if (typeof window.cardApp.getAutomaticBackupStatus !== 'function' ||
+        typeof window.cardApp.onAutomaticBackupStatus !== 'function') {
+      setAutomaticBackup({ restartRequired: true });
+      return undefined;
+    }
+    let active = true;
+    let receivedUpdate = false;
+    const unsubscribe = window.cardApp.onAutomaticBackupStatus((status) => {
+      receivedUpdate = true;
+      if (active) setAutomaticBackup(status);
+    });
+    window.cardApp.getAutomaticBackupStatus().then((status) => {
+      if (active && !receivedUpdate) setAutomaticBackup(status);
+    }).catch((error) => {
+      console.error('Unable to load automatic backup status', error);
+      if (active && !receivedUpdate) setAutomaticBackup({ error: error.message });
+    });
+    return () => { active = false; unsubscribe(); };
+  }, []);
+
   const reportByCompany = useMemo(() => {
     const groups = new Map();
     sales.forEach((sale) => {
@@ -259,6 +285,54 @@ function App() {
   );
 
   const flash = (type, text) => setNotice({ type, text });
+
+  const backupDatabase = async () => {
+    if (backingUp) return;
+    setBackingUp(true);
+    try {
+      if (typeof window.cardApp.backupDatabase !== 'function') throw new Error(t.backupRestart);
+      const result = await window.cardApp.backupDatabase();
+      if (!result.canceled) {
+        if (typeof result.filePath !== 'string' || !result.filePath) throw new Error(t.backupInvalidResult);
+        flash('success', t.backupSaved(result.filePath));
+      }
+    } catch (error) {
+      console.error('Unable to back up database', error);
+      flash('error', t.backupFailed(localizeError(error, language)));
+    } finally {
+      setBackingUp(false);
+    }
+  };
+
+  const restoreDatabase = async () => {
+    if (restoring || backingUp) return;
+    setRestoring(true);
+    try {
+      if (typeof window.cardApp?.restoreDatabase !== 'function') throw new Error(t.restoreRestart);
+      const result = await window.cardApp.restoreDatabase(language);
+      if (!result.canceled) flash('warning', t.restoreRestarting);
+    } catch (error) {
+      console.error('Unable to restore database', error);
+      flash('error', t.restoreFailed(localizeError(error, language)));
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const configureAutomaticBackup = async () => {
+    if (configuringBackup || backingUp || restoring || automaticBackup?.running) return;
+    setConfiguringBackup(true);
+    try {
+      if (typeof window.cardApp?.configureAutomaticBackup !== 'function') throw new Error(t.backupRestart);
+      const result = await window.cardApp.configureAutomaticBackup();
+      if (!result.canceled) setAutomaticBackup(result.status);
+    } catch (error) {
+      console.error('Unable to configure automatic backup', error);
+      flash('error', t.automaticBackupFailed(localizeError(error, language)));
+    } finally {
+      setConfiguringBackup(false);
+    }
+  };
 
   const parseFile = async (file) => {
     const extension = file.name.split('.').pop()?.toLowerCase();
@@ -400,6 +474,18 @@ function App() {
         setSelectedIds([]);
         setOffset(0);
         await loadData();
+      } else if (kind === 'delete') {
+        if (typeof window.cardApp.deleteOrder !== 'function') throw new Error(t.ordersRestart);
+        const result = await window.cardApp.deleteOrder(order.id, order.linkedCardCount);
+        setSelectedIds([]);
+        setReturnIds([]);
+        setRangeMatches(null);
+        setPendingRangeReturn(null);
+        setOffset(0);
+        setOrderAction(null);
+        flash('success', t.orderDeleted(order.orderNumber, result.deletedCards));
+        await Promise.all([loadOrders(), loadData()]);
+        return;
       } else {
         if (typeof window.cardApp.cancelOrder !== 'function') throw new Error(t.ordersRestart);
         await window.cardApp.cancelOrder(order.id);
@@ -410,6 +496,7 @@ function App() {
       flash('success', kind === 'fulfill' ? t.orderFulfilled(order.orderNumber) : t.orderCancelledMessage(order.orderNumber));
     } catch (error) {
       console.error('Unable to update supplier order', error);
+      if (orderAction.kind === 'delete') await loadOrders();
       setOrderActionError(t.orderFailed(localizeError(error, language)));
     } finally {
       setSavingOrder(false);
@@ -417,6 +504,11 @@ function App() {
   };
 
   const openOrderAction = (order, kind) => {
+    if (kind === 'delete' && (typeof window.cardApp?.deleteOrder !== 'function' ||
+        !Number.isSafeInteger(order.linkedCardCount))) {
+      flash('error', t.ordersRestart);
+      return;
+    }
     setOrderFiles([]);
     setOrderActionError('');
     setOrderAction({ order, kind });
@@ -495,17 +587,6 @@ function App() {
       return 'failed';
     }
     try {
-      const rows = format === 'txt'
-        ? exportCards.map((card) => ({
-          Pin: card.pin,
-          Serial: card.serial,
-          Company: sale?.company || card.company || '',
-        }))
-        : cardExportRows(exportCards, sale || {});
-      const text = [
-        Object.keys(rows[0]).map(csvValue).join(','),
-        ...rows.map((row) => Object.values(row).map(csvValue).join(',')),
-      ].join('\r\n');
       const stem = [
         sale?.company,
         sale?.source,
@@ -527,21 +608,28 @@ function App() {
       }
 
       let data;
-      let extension = format;
-      if (format === 'xlsx') {
+      if (format === 'txt') {
+        data = encodeBase64(formatCardTxt(exportCards));
+      } else if (format === 'xlsx') {
+        const rows = cardExportRows(exportCards, sale || {});
         const workbook = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(rows), 'Cards');
         data = XLSX.write(workbook, { bookType: 'xlsx', type: 'base64' });
       } else {
+        const rows = cardExportRows(exportCards, sale || {});
+        const text = [
+          Object.keys(rows[0]).map(csvValue).join(','),
+          ...rows.map((row) => Object.values(row).map(csvValue).join(',')),
+        ].join('\r\n');
         data = encodeBase64(text);
       }
       const result = await window.cardApp.saveFile({
-        fileName: `${stem}.${extension}`,
-        extension,
+        fileName: `${stem}.${format}`,
+        extension: format,
         data,
       });
       if (result.canceled) return 'canceled';
-      flash('success', t.fileSaved(extension.toUpperCase()));
+      flash('success', t.fileSaved(format.toUpperCase()));
       return 'saved';
     } catch (error) {
       console.error(`Unable to export ${format} file`, error);
@@ -750,7 +838,10 @@ function App() {
               )}
               <td><span className="card-id">{card.cardId}</span></td>
               <td className="code-cell">{card.serial}</td>
-              <td className="code-cell">{card.pin}</td>
+              <td className="code-cell">
+                <span className="pin-screen">{maskPin(card.pin)}</span>
+                <span className="pin-print" aria-hidden="true">{card.pin}</span>
+              </td>
               <td><span className="category-chip">{card.category}</span></td>
               <td>{card.batch || '—'}</td>
               <td>{card.supplier || '—'}</td>
@@ -1216,6 +1307,7 @@ function App() {
                       <button className="button button-small button-outline" disabled={savingOrder} onClick={() => openOrderAction(order, 'cancel')}>{t.cancelOrder}</button>
                     </>}
                     <button className="button button-small button-outline" disabled={savingOrder} onClick={() => exportOrderSummary(order)}><FiDownload />{t.exportOrderSummary}</button>
+                    <button className="button button-small button-danger" disabled={savingOrder} onClick={() => openOrderAction(order, 'delete')}><FiTrash2 />{t.deleteOrder}</button>
                   </div></td>
                 </tr>
               ))}
@@ -1352,11 +1444,23 @@ function App() {
               if (isBulkReturn) setReturnFilters({ ...returnFilters, query: event.target.value, offset: 0 });
               else { setSearch(event.target.value); setOffset(0); }
             }} placeholder={t.headerSearch} /></label>
+            <button className="button button-outline" disabled={backingUp || restoring || configuringBackup || automaticBackup?.running} onClick={backupDatabase}><FiDownload />{backingUp ? t.backingUp : t.backupDatabase}</button>
+            <button className="button button-outline" disabled={backingUp || restoring || configuringBackup || automaticBackup?.running} onClick={restoreDatabase}><FiUploadCloud />{restoring ? t.restoring : t.restoreDatabase}</button>
             <button className="language-toggle" onClick={toggleLanguage} aria-label={t.switchLanguageLabel}>{t.switchLanguage}</button>
           </div>
         </header>
 
         <div className={`page-content${activePage === 'inventory' || isBulkReturn ? ' inventory-page' : ''}`}>
+          {automaticBackup && <div className={`notice automatic-backup-notice ${automaticBackup.error || automaticBackup.restartRequired ? 'error' : automaticBackup.directory ? 'success' : 'warning'}`} role="status">
+            <span>{automaticBackup.restartRequired ? t.backupRestart
+              : automaticBackup.error ? t.automaticBackupFailed(automaticBackup.error)
+              : automaticBackup.running ? t.automaticBackupRunning
+              : automaticBackup.lastBackupAt ? t.automaticBackupLast(automaticBackup.lastBackupPath, new Date(automaticBackup.lastBackupAt).toLocaleString(language === 'ar' ? 'ar' : 'en'))
+              : automaticBackup.directory ? t.automaticBackupPending : t.automaticBackupReminder}</span>
+            {!automaticBackup.restartRequired && <button type="button" disabled={configuringBackup || backingUp || restoring || automaticBackup.running} onClick={configureAutomaticBackup}>
+              {automaticBackup.directory ? t.automaticBackupChangeFolder : t.automaticBackupChooseFolder}
+            </button>}
+          </div>}
           {notice && <div className={`notice ${notice.type}`} role="status"><span>{notice.text}</span><button onClick={() => setNotice(null)} aria-label={t.closeNotice}><FiX /></button></div>}
           {loading && <div className="loading-bar" aria-label={t.loading} />}
           {activePage === 'home' && renderDashboard()}
@@ -1405,10 +1509,13 @@ function App() {
       {orderAction && (
         <div className="modal-backdrop" role="presentation">
           <form className="sale-modal order-modal" role="dialog" aria-modal="true" aria-labelledby="order-action-title" onSubmit={confirmOrderAction}>
-            <h2 id="order-action-title">{orderAction.kind === 'fulfill' ? t.fulfillOrder : t.cancelOrder}</h2>
+            <h2 id="order-action-title">{orderAction.kind === 'fulfill' ? t.fulfillOrder : orderAction.kind === 'delete' ? t.deleteOrder : t.cancelOrder}</h2>
             <p>{orderAction.kind === 'fulfill'
               ? t.fulfillOrderNote(orderAction.order)
+              : orderAction.kind === 'delete'
+                ? t.deleteOrderConfirmation(orderAction.order.orderNumber, orderAction.order.linkedCardCount)
               : t.cancelOrderConfirmation(orderAction.order.orderNumber)}</p>
+            {orderAction.kind === 'delete' && <p>{t.deleteOrderWarning}</p>}
             {orderAction.kind === 'fulfill' && <>
               <label>{t.orderFiles}<input type="file" accept=".txt,.csv,.xls,.xlsx" required multiple disabled={savingOrder} onChange={(event) => setOrderFiles(Array.from(event.target.files))} /></label>
               <p>{t.fulfillOrderWarning}</p>
@@ -1416,7 +1523,7 @@ function App() {
             {orderActionError && <div className="notice error" role="alert">{orderActionError}</div>}
             <div className="modal-actions">
               <button type="button" className="button button-outline" disabled={savingOrder} onClick={() => { setOrderAction(null); setOrderFiles([]); }}>{t.cancel}</button>
-              <button type="submit" className="button button-primary" disabled={savingOrder || (orderAction.kind === 'fulfill' && !orderFiles.length)}>{savingOrder ? t.savingSale : orderAction.kind === 'fulfill' ? t.fulfillOrder : t.cancelOrder}</button>
+              <button type="submit" className={`button ${orderAction.kind === 'delete' ? 'button-danger' : 'button-primary'}`} disabled={savingOrder || (orderAction.kind === 'fulfill' && !orderFiles.length)}>{savingOrder ? t.savingSale : orderAction.kind === 'fulfill' ? t.fulfillOrder : orderAction.kind === 'delete' ? t.deleteOrder : t.cancelOrder}</button>
             </div>
           </form>
         </div>
