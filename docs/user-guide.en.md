@@ -19,6 +19,8 @@ This starts the Vite renderer and opens the Electron desktop window. Installing 
 
 After installing the package for your operating system, open the app from Applications on macOS or the Start menu on Windows. The packaged app does not require npm commands.
 
+On Windows, a fresh installation starts with an empty local database. To update an existing installation, first use **Backup** and store the backup safely, close the app, then run the newer installer under the same Windows account without uninstalling the app or resetting its data. The installer and database use separate locations, so an update preserves the existing database. Updates are manual; each release must have a newer version. The installer is unsigned and Windows may display a security warning.
+
 To build packages from the project:
 
 - Windows (64-bit NSIS installer): `npm run dist:win`
