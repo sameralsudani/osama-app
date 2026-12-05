@@ -45,6 +45,7 @@ test('restore IPC cancels safely, blocks conflicting operations, and restarts af
       whenReady: () => Promise.resolve(),
       on() {},
       setName() {},
+      getVersion: () => '0.1.2-test',
       getPath: () => directory,
       relaunch: () => { relaunches += 1; },
       exit: () => { exits += 1; },
@@ -71,6 +72,7 @@ test('restore IPC cancels safely, blocks conflicting operations, and restarts af
     vm.runInNewContext(fs.readFileSync(mainPath, 'utf8'), context, { filename: mainPath });
     await ready;
     await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(await handlers.get('app:version')(), '0.1.2-test');
     const pendingOrder = await handlers.get('orders:create')(null, {
       company: 'Supplier', category: 'EV10', quantity: 1, orderDate: '2026-12-01',
     });
@@ -314,6 +316,7 @@ test('PDF export and sale printing use receipt pages and reject invalid output',
   assert.equal(destroyed, 1);
   overflow = false;
   assert.equal((await save(null, input)).canceled, false);
+  assert.match(documentHtml, /Generated: <span dir="ltr">\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} (?:AM|PM)<\/span>/);
   assert.equal(pdfOptions.pageSize.width, 53000);
   assert.equal(pdfOptions.pageSize.height, 100000);
   assert.equal(pdfOptions.preferCSSPageSize, true);
@@ -328,6 +331,7 @@ test('PDF export and sale printing use receipt pages and reject invalid output',
   assert.equal(printOptions.pageSize.width, 53000);
   assert.equal(printOptions.pageSize.height, 100000);
   assert.ok(documentHtml.includes('P-20261201-00007'));
+  assert.match(documentHtml, /Generated: <span dir="ltr">\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} (?:AM|PM)<\/span>/);
   assert.ok(documentHtml.includes('01234567890123'));
   assert.equal(printCalls, 1);
   printSuccess = false;

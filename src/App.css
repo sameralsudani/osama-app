@@ -1094,7 +1094,7 @@ button:disabled {
 }
 
 .import-queue-panel .data-table {
-  min-width: 800px;
+  min-width: 920px;
   table-layout: fixed;
 }
 

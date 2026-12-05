@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as XLSX from 'xlsx';
+import categoryTags from '../electron/assets/category-tags.json' with { type: 'json' };
 import {
   buildExportGroups,
   cardExportRows,
   formatCardTxt,
+  formatLocalDateTime,
+  formatOrderDate,
+  getCategoryLabel,
   maskPin,
   pdfFileName,
   parseUploadedSheet,
@@ -12,15 +16,36 @@ import {
   txtFileName,
 } from './utils.js';
 
+test('formats order creation times in the user timezone, including date changes', () => {
+  const previous = process.env.TZ;
+  try {
+    process.env.TZ = 'Asia/Baghdad';
+    assert.equal(formatLocalDateTime('2026-01-15T23:30:45.000Z'), '2026-01-16 02:30:45 AM');
+    assert.equal(formatOrderDate('2026-01-15', '2026-01-15T23:30:45.000Z', { am: 'ص', pm: 'م' }), '2026-01-16 02:30:45 ص');
+    assert.equal(formatOrderDate('2026-01-15', null), '2026-01-15');
+    process.env.TZ = 'America/Chicago';
+    assert.equal(formatLocalDateTime('2026-07-01T04:30:45.000Z'), '2026-06-30 11:30:45 PM');
+    assert.equal(formatLocalDateTime('2026-07-01T05:00:00.000Z'), '2026-07-01 12:00:00 AM');
+    assert.equal(formatLocalDateTime('2026-07-01T17:00:00.000Z'), '2026-07-01 12:00:00 PM');
+    assert.equal(formatLocalDateTime('2026-07-01T17:00:00.000Z', { am: 'ص', pm: 'م' }), '2026-07-01 12:00:00 م');
+    assert.throws(() => formatLocalDateTime('invalid'), /Invalid order creation time/);
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});
+
 test('PDF filenames put the company first, then quantity, categories and local timestamp', () => {
   const date = new Date(2026, 10, 24, 12, 16, 18);
   assert.equal(pdfFileName([{ category: 'EV10' }, { category: 'EV10' }], 'Ali co', date), 'Ali_co_2_10000IQD_2026_11_24_12_16_18.pdf');
   assert.equal(pdfFileName([{ category: 'EV10' }, { category: 'EV15' }, { category: 'Other/plan' }], 'Buyer / Co', date), 'Buyer_-_Co_3_10000IQD_15000IQD_Other-plan_2026_11_24_12_16_18.pdf');
 });
 
-test('TXT filenames use company, categories, quantity and sale date', () => {
-  assert.equal(txtFileName([{ category: 'EV50' }, { category: 'EV50' }], 'Ali co', '2026-11-21'), 'Ali_co_EV50_2_2026-11-21.txt');
-  assert.equal(txtFileName([{ category: 'EV50' }, { category: 'EV10' }, { category: 'EV50' }], 'Buyer / Co', '2026-12-02'), 'Buyer_-_Co_EV50_EV10_3_2026-12-02.txt');
+test('TXT filenames include the local export date and 12-hour time once', () => {
+  const evening = new Date(2026, 10, 24, 17, 16, 18);
+  const midnight = new Date(2026, 11, 3, 0, 5, 6);
+  assert.equal(txtFileName([{ category: 'EV5' }, { category: 'EV5' }], 'Ali co', evening), 'Ali_co_5000IQD_2_2026-11-24_05-16-18_PM.txt');
+  assert.equal(txtFileName([{ category: 'EV50' }, { category: 'EV10' }, { category: 'EV50' }, { category: 'Other/plan' }], 'Buyer / Co', midnight), 'Buyer_-_Co_50000IQD_10000IQD_Other-plan_4_2026-12-03_12-05-06_AM.txt');
 });
 
 test('masks displayed PINs except their final four digits', () => {
@@ -90,6 +115,23 @@ const getSheet = (rows) => {
   return sheet;
 };
 
+test('category labels appear in exports and round-trip through CSV and Excel imports', () => {
+  const codes = [...Object.keys(categoryTags), 'EV999'];
+  const cards = codes.map((category, index) => ({
+    serial: String(12345678901 + index), pin: '01234567890123', expiresOn: '2028-10-31', category,
+  }));
+  const exported = cardExportRows(cards);
+  assert.deepEqual(exported.map((row) => row.ProductSKU), codes.map((code) => categoryTags[code] || code));
+  assert.deepEqual(exported.map((row) => row.Denomination), exported.map((row) => row.ProductSKU));
+  assert.equal(getCategoryLabel('EV5'), '5000IQD');
+  assert.equal(getCategoryLabel('EV999'), 'EV999');
+  const rows = [Object.keys(exported[0]), ...exported.map((row) => Object.values(row))];
+  const csv = rows.map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(',')).join('\r\n');
+  const expected = cards.map((card) => `${card.serial},${card.pin},${card.expiresOn},${card.category}`);
+  assert.deepEqual(parseUploadedTextFile(csv, 'cards.csv').rows, expected);
+  assert.deepEqual(parseUploadedSheet(getSheet(rows)).rows, expected);
+});
+
 test('imports TXT, CSV and spreadsheets with missing expiration dates', () => {
   assert.deepEqual(parseUploadedTextFile('12345678901,11234567890123,', 'EV5.txt').rows,
     ['12345678901,11234567890123,,EV5']);
@@ -104,6 +146,25 @@ test('imports TXT, CSV and spreadsheets with missing expiration dates', () => {
   assert.deepEqual(parseUploadedSheet(noHeaders).rows, ['12345678905,012345678901234567,,EV5']);
   assert.deepEqual(parseUploadedTextFile('Serial: 12345678904 PIN: 01234567890123 EV5K').rows,
     ['12345678904,01234567890123,,EV5']);
+});
+
+test('reads day-month-year expiry dates from SMS voucher content, not message timestamps', () => {
+  const rows = [
+    ['sender', 'E5K voucher SN: 01234567890123 12345678901 valid until 31-12-2027', '2026-01-11'],
+    ['sender', 'E5K voucher SN: 11234567890123 12345678902 valid until 30-11-2027', '2026-01-11'],
+    ['sender', 'E5K voucher SN: 21234567890123 12345678903 valid until 31-02-2027', '2026-01-11'],
+    ['sender', 'E5K voucher SN: 31234567890123 12345678904', '2026-01-11'],
+    ['sender', 'E5K voucher SN: 41234567890123 12345678905 valid until 2028-06-30', '2026-01-11'],
+  ];
+  const expected = [
+    '12345678901,01234567890123,2027-12-31,EV5',
+    '12345678902,11234567890123,2027-11-30,EV5',
+    '12345678903,21234567890123,,EV5',
+    '12345678904,31234567890123,,EV5',
+    '12345678905,41234567890123,2028-06-30,EV5',
+  ];
+  assert.deepEqual(parseUploadedTextFile(rows.map((row) => row.join(',')).join('\n')).rows, expected);
+  assert.deepEqual(parseUploadedSheet(getSheet(rows)).rows, expected);
 });
 
 for (const { product, expected } of categoryCases) {

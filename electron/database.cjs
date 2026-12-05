@@ -1,10 +1,11 @@
 const Database = require('better-sqlite3');
+const categoryTags = require('./assets/category-tags.json');
 
 const CARD_ID_SQL = "'CARD-' || printf('%08d', c.id)";
 const CARD_SOURCE_SQL = "COALESCE(sp.name, NULLIF(c.supplier, ''), c.source)";
 const ORDER_FIELDS_SQL = `o.id, 'O-' || printf('%08d', o.id) AS orderNumber,
   COALESCE(sp.name, o.company) AS company, o.supplier_id AS supplierId,
-  o.category, o.quantity, o.order_date AS orderDate, o.status, o.batch`;
+  o.category, o.quantity, o.order_date AS orderDate, o.created_at_utc AS createdAtUtc, o.status, o.batch`;
 
 function returnRangeSql(range) {
   const from = typeof range?.from === 'string' ? range.from.trim() : '';
@@ -85,7 +86,8 @@ function createDatabase(databasePath) {
       order_date TEXT NOT NULL,
       status TEXT NOT NULL CHECK (status IN ('pending', 'completed', 'cancelled')),
       batch TEXT NOT NULL DEFAULT '',
-      supplier_id INTEGER REFERENCES suppliers(id)
+      supplier_id INTEGER REFERENCES suppliers(id),
+      created_at_utc TEXT
     );
 
     CREATE TABLE IF NOT EXISTS cards (
@@ -145,14 +147,17 @@ function createDatabase(databasePath) {
     if (!db.prepare(`PRAGMA table_info(${table})`).all().some((column) => column.name === 'supplier_id')) {
       db.exec(`ALTER TABLE ${table} ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id)`);
     }
+    if (!db.prepare('PRAGMA table_info(supplier_orders)').all().some((column) => column.name === 'created_at_utc')) {
+      db.exec('ALTER TABLE supplier_orders ADD COLUMN created_at_utc TEXT');
+    }
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_cards_order ON cards(order_id)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_cards_supplier ON cards(supplier_id)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_orders_supplier ON supplier_orders(supplier_id)');
 
   const insertOrder = db.prepare(`
-    INSERT INTO supplier_orders (company, category, quantity, order_date, status, batch, supplier_id)
-    VALUES (@company, @category, @quantity, @orderDate, @status, @batch, @supplierId)
+    INSERT INTO supplier_orders (company, category, quantity, order_date, status, batch, supplier_id, created_at_utc)
+    VALUES (@company, @category, @quantity, @orderDate, @status, @batch, @supplierId, @createdAtUtc)
   `);
   db.transaction(() => {
     const batches = db.prepare(`
@@ -169,7 +174,7 @@ function createDatabase(databasePath) {
     `);
     for (const batch of batches) {
       const { legacyDay, ...order } = batch;
-      const result = insertOrder.run({ ...order, status: 'completed', supplierId: null });
+      const result = insertOrder.run({ ...order, status: 'completed', supplierId: null, createdAtUtc: null });
       attach.run({ orderId: Number(result.lastInsertRowid), company: order.company, category: order.category, batch: order.batch, legacyDay });
     }
   }).immediate();
@@ -331,7 +336,7 @@ function createDatabase(databasePath) {
       const order = insertOrder.run({
         company: group[0].supplier, category, quantity: group.length,
         orderDate: group[0].importedAt.slice(0, 10), status: 'completed', batch: group[0].batch,
-        supplierId: group[0].supplierId,
+        supplierId: group[0].supplierId, createdAtUtc: new Date().toISOString(),
       });
       for (const card of group) attach.run(Number(order.lastInsertRowid), card.id);
     }
@@ -366,7 +371,7 @@ function createDatabase(databasePath) {
     }
     const result = insertOrder.run({
       company, category, quantity, orderDate, status: 'pending', batch: allocateBatchNumber(),
-      supplierId: resolveImportSupplier({ supplier: company }).id,
+      supplierId: resolveImportSupplier({ supplier: company }).id, createdAtUtc: new Date().toISOString(),
     });
     return getOrder(Number(result.lastInsertRowid));
   });
@@ -414,7 +419,14 @@ function createDatabase(databasePath) {
     const conditions = [];
     const params = {};
     if (query.trim()) {
-      conditions.push("(COALESCE(sp.name, o.company) LIKE @query OR o.category LIKE @query OR o.batch LIKE @query OR 'O-' || printf('%08d', o.id) LIKE @query)");
+      const matchingCategories = Object.entries(categoryTags)
+        .filter(([, label]) => label.toLowerCase().includes(query.trim().toLowerCase()))
+        .map(([category], index) => {
+          params[`categoryLabel${index}`] = category;
+          return `@categoryLabel${index}`;
+        });
+      const categoryLabels = matchingCategories.length ? ` OR o.category IN (${matchingCategories.join(', ')})` : '';
+      conditions.push(`(COALESCE(sp.name, o.company) LIKE @query OR o.category LIKE @query OR o.batch LIKE @query OR 'O-' || printf('%08d', o.id) LIKE @query${categoryLabels})`);
       params.query = `%${query.trim()}%`;
     }
     if (status) {

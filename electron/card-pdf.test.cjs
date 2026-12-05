@@ -31,6 +31,22 @@ test('receipts remain English with the reference logo when the app is in Arabic'
     language: 'ar',
   });
 
+  test('each receipt shows the same local generation date and 12-hour time', () => {
+    const previous = process.env.TZ;
+    try {
+      process.env.TZ = 'Asia/Baghdad';
+      const cards = [{ category: 'EV5' }, { category: 'EV5' }];
+      const html = buildCardPdfHtml({ cards, generatedAt: new Date('2026-01-15T23:30:45.000Z') });
+      assert.equal((html.match(/Generated: <span dir="ltr">2026-01-16 02:30:45 AM<\/span>/g) || []).length, 2);
+      const noon = buildCardPdfHtml({ cards: [cards[0]], generatedAt: new Date('2026-01-16T09:00:00.000Z') });
+      assert.ok(noon.includes('Generated: <span dir="ltr">2026-01-16 12:00:00 PM</span>'));
+      assert.throws(() => buildCardPdfHtml({ cards, generatedAt: new Date('invalid') }), /Invalid receipt generation time/);
+    } finally {
+      if (previous === undefined) delete process.env.TZ;
+      else process.env.TZ = previous;
+    }
+  });
+
   assert.ok(html.includes('<html lang="en" dir="ltr">'));
   assert.ok(html.includes('data:image/png;base64,'));
   assert.ok(html.includes('aria-label="Asiacell"'));
@@ -52,7 +68,7 @@ test('receipts show the category denomination without changing its code', () => 
   });
   assert.ok(html.includes('AsiaCell - 10000IQD'));
   assert.ok(html.includes('AsiaCell - 50000IQD'));
-  assert.ok(html.includes('Category: <span dir="ltr">EV10</span>'));
+  assert.ok(html.includes('Category: <span dir="ltr">10000IQD</span>'));
   assert.ok(html.includes('Category: <span dir="ltr">Custom &amp; plan</span>'));
   assert.equal((html.match(/<strong dir="auto">Unavailable<\/strong>/g) || []).length, 2);
 });

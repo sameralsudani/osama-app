@@ -93,6 +93,7 @@ function createWindow() {
 }
 
 function registerHandlers() {
+  ipcMain.handle('app:version', () => app.getVersion());
   const handle = (channel, handler) => ipcMain.handle(channel, async (...args) => {
     if (restoreInProgress) throw new Error('A database restore is in progress.');
     if (resetInProgress) throw new Error('A database reset is in progress.');

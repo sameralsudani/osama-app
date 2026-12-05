@@ -3,6 +3,17 @@
 import * as XLSX from 'xlsx';
 import categoryTags from '../electron/assets/category-tags.json' with { type: 'json' };
 
+export const formatLocalDateTime = (timestamp, periods = { am: 'AM', pm: 'PM' }) => {
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) throw new Error('Invalid order creation time.');
+  const part = (value) => String(value).padStart(2, '0');
+  const hour = date.getHours();
+  return `${date.getFullYear()}-${part(date.getMonth() + 1)}-${part(date.getDate())} ${part(hour % 12 || 12)}:${part(date.getMinutes())}:${part(date.getSeconds())} ${hour < 12 ? periods.am : periods.pm}`;
+};
+
+export const formatOrderDate = (orderDate, createdAtUtc, periods) =>
+  createdAtUtc ? formatLocalDateTime(createdAtUtc, periods) : orderDate;
+
 export const maskPin = (pin) => {
   const value = String(pin ?? '');
   return '*'.repeat(Math.max(0, value.length - 4)) + value.slice(-4);
@@ -22,10 +33,10 @@ export const formatCardTxt = (cards) => cards.map((card) => {
 export const cardExportRows = (cards, sale = {}) => cards.map((card) => ({
   SerialNumber: card.serial,
   PIN: card.pin,
-  Denomination: card.category,
+  Denomination: getCategoryLabel(card.category),
   Currency: '',
   ExpiryDate: card.expiresOn || '',
-  ProductSKU: card.category,
+  ProductSKU: getCategoryLabel(card.category),
   State: card.status,
   OwnerId: '',
   CardID: card.cardId,
@@ -213,6 +224,8 @@ export const getInitialState = () => {
 export const getCategoryTag = (category) =>
   Object.hasOwn(categoryTags, category) ? categoryTags[category] : undefined;
 
+export const getCategoryLabel = (category) => getCategoryTag(category) || category;
+
 export const filePart = (value) =>
   String(value || '').trim().replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, '_') || 'cards';
 
@@ -220,13 +233,14 @@ export const hasSingleCardCategory = (cards) =>
   cards.length > 0 && typeof cards[0].category === 'string' && cards[0].category.trim() !== '' &&
   cards.every((card) => card.category === cards[0].category);
 
-export function txtFileName(cards, company, saleDate) {
-  const categories = [...new Set(cards.map((card) => card.category))];
-  return [filePart(company), ...categories.map(filePart), cards.length, filePart(saleDate)].join('_') + '.txt';
+export function txtFileName(cards, company, date = new Date()) {
+  const categories = [...new Set(cards.map((card) => getCategoryLabel(card.category)))];
+  const timestamp = formatLocalDateTime(date).replaceAll(' ', '_').replaceAll(':', '-');
+  return [filePart(company), ...categories.map(filePart), cards.length, timestamp].join('_') + '.txt';
 }
 
 export function pdfFileName(cards, company, date = new Date()) {
-  const categories = [...new Set(cards.map((card) => getCategoryTag(card.category) || card.category))];
+  const categories = [...new Set(cards.map((card) => getCategoryLabel(card.category)))];
   const stamp = [
     date.getFullYear(), date.getMonth() + 1, date.getDate(),
     date.getHours(), date.getMinutes(), date.getSeconds(),
@@ -240,6 +254,9 @@ const normalizeVoucherCategory = (value) => {
   if (!normalized) return null;
 
   const compact = normalized.replace(/\s+/g, '').replace(/_/g, '');
+  const tagMatch = Object.entries(categoryTags).find(([, tag]) =>
+    tag.toUpperCase().replace(/[\s_]/g, '') === compact);
+  if (tagMatch) return tagMatch[0];
 
   if (compact.includes('E100K') || /(?:^|[^A-Z0-9])100K(?:$|[^A-Z0-9])|(?:^|[^A-Z0-9])EV1H(?:$|[^A-Z0-9])/.test(compact)) {
     return 'EV1H';
@@ -410,13 +427,25 @@ const parseSmsExportRows = (rows, pinLength, selectedCategory = '') => {
       const voucherMatch = row.match(
         new RegExp(`SN\\s*[:：]?\\s*([0-9]{${pinLength}})\\D+([0-9]{11})`, 'i')
       );
-      const expirationDate = row.match(/(20\d{2}-\d{2}-\d{2})/)?.[1];
       const categoryCode = row.match(
         /(E100K|E10K|E5K|E25K|E40K|E50K|E15K)/i
       )?.[1];
 
       if (!voucherMatch || (!categoryCode && !selectedCategory)) {
         return null;
+      }
+
+      const voucherTail = row.slice(voucherMatch.index + voucherMatch[0].length).split(',')[0];
+      const dayFirstDate = voucherTail.match(/\b(\d{2})-(\d{2})-(20\d{2})\b/);
+      let expirationDate;
+      if (dayFirstDate) {
+        const [, day, month, year] = dayFirstDate;
+        const date = new Date(`${year}-${month}-${day}T00:00:00Z`);
+        if (!Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === `${year}-${month}-${day}`) {
+          expirationDate = `${year}-${month}-${day}`;
+        }
+      } else {
+        expirationDate = voucherTail.match(/(20\d{2}-\d{2}-\d{2})/)?.[1];
       }
 
       const [, pin, serial] = voucherMatch;
@@ -1545,7 +1574,7 @@ export const parseUploadedSheet = (sheet) => {
         entry,
         pinLength,
       })),
-      ...parseSmsExportRows(textRows, pinLength).map((entry) => ({
+      ...parseSmsExportRows(rows.map((row) => row.join(',')), pinLength).map((entry) => ({
         entry,
         pinLength,
       })),
@@ -1585,15 +1614,22 @@ export const parseUploadedSheet = (sheet) => {
 };
 
 export const parseUploadedTextFile = (text, fileName = '', selectedCategory = '') => {
-  const rows = String(text || '')
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) =>
-      line.includes(',')
-        ? line.split(',').map((value) => value.trim())
-        : [line]
-    );
+  const content = String(text || '');
+  const rows = fileName.toLowerCase().endsWith('.csv')
+    ? (() => {
+        const workbook = XLSX.read(content, { type: 'string', raw: true });
+        return XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], {
+          header: 1, raw: false, defval: '',
+        }).map((row) => row.map((value) => String(value).trim()));
+      })()
+    : content.split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) =>
+        line.includes(',')
+          ? line.split(',').map((value) => value.trim())
+          : [line]
+      );
 
   const candidateEntries = [];
 
@@ -1611,7 +1647,7 @@ export const parseUploadedTextFile = (text, fileName = '', selectedCategory = ''
         entry,
         pinLength,
       })),
-      ...parseSmsExportRows(textRows, pinLength, selectedCategory).map((entry) => ({
+      ...parseSmsExportRows(rows.map((row) => row.join(',')), pinLength, selectedCategory).map((entry) => ({
         entry,
         pinLength,
       }))

@@ -16,6 +16,24 @@ test('groups each category across files and keeps its batch and source files', (
   assert.deepEqual(getImportOrders(files.slice(1), batches)[0].files, ['two.csv']);
 });
 
+test('shows every distinct detected expiration date per category', () => {
+  const files = [
+    { id: 1, file: { name: 'one.csv' }, cards: [
+      { category: 'EV5', expiresOn: '2028-12-31' },
+      { category: 'EV5', expiresOn: '' },
+      { category: 'EV10', expiresOn: '' },
+    ] },
+    { id: 2, file: { name: 'two.csv' }, cards: [
+      { category: 'EV5', expiresOn: '2027-11-30' },
+      { category: 'EV5', expiresOn: '2028-12-31' },
+    ] },
+  ];
+  const orders = getImportOrders(files, new Map());
+  assert.deepEqual(orders.find((order) => order.category === 'EV5').expirationDates, ['2027-11-30', '2028-12-31']);
+  assert.deepEqual(orders.find((order) => order.category === 'EV10').expirationDates, []);
+  assert.deepEqual(getImportOrders(files.slice(0, 1), new Map())[0].expirationDates, ['2028-12-31']);
+});
+
 test('removing an uploaded category retains other categories and file errors', () => {
   const files = [
     { id: 1, file: { name: 'one.csv' }, cards: [{ category: 'EV5' }, { category: 'EV10' }] },

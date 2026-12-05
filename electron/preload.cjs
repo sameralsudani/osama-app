@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('cardApp', {
+  getVersion: () => ipcRenderer.invoke('app:version'),
   getDashboard: () => ipcRenderer.invoke('cards:dashboard'),
   listCards: (filters) => ipcRenderer.invoke('cards:list', filters),
   getCardsByIds: (ids) => ipcRenderer.invoke('cards:by-ids', ids),

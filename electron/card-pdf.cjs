@@ -13,11 +13,17 @@ const escapeHtml = (value) =>
     "'": '&#39;',
   })[character]);
 
-function buildCardPdfHtml({ sale, cards }) {
+function buildCardPdfHtml({ sale, cards, generatedAt = new Date() }) {
+  if (!(generatedAt instanceof Date) || !Number.isFinite(generatedAt.getTime())) {
+    throw new Error('Invalid receipt generation time.');
+  }
+  const part = (value) => String(value).padStart(2, '0');
+  const hour = generatedAt.getHours();
+  const generated = `${generatedAt.getFullYear()}-${part(generatedAt.getMonth() + 1)}-${part(generatedAt.getDate())} ${part(hour % 12 || 12)}:${part(generatedAt.getMinutes())}:${part(generatedAt.getSeconds())} ${hour < 12 ? 'AM' : 'PM'}`;
   const labels = {
     amount: 'Amount', category: 'Category', pin: 'Pin Code', serial: 'Serial', expiration: 'Expiry',
     cardId: 'Card ID', batch: 'Batch', supplier: 'Supplier', company: 'Company',
-    saleSupplier: 'Sale supplier', date: 'Date', printId: 'Print ID', quantity: 'Cards',
+    saleSupplier: 'Sale supplier', date: 'Date', generated: 'Generated', printId: 'Print ID', quantity: 'Cards',
   };
   const detail = (label, value, ltr = false) =>
     `<div>${label}: <span${ltr ? ' dir="ltr"' : ' dir="auto"'}>${escapeHtml(value || '—')}</span></div>`;
@@ -33,7 +39,7 @@ function buildCardPdfHtml({ sale, cards }) {
       <div class="pin-label">${labels.pin}</div>
       <div class="pin" dir="ltr">${escapeHtml(card.pin)}</div>
       <div class="details">
-        ${detail(labels.category, card.category, true)}
+        ${detail(labels.category, tag || card.category, true)}
         ${detail(labels.serial, card.serial, true)}
         ${detail(labels.expiration, card.expiresOn, true)}
         ${detail(labels.cardId, card.cardId, true)}
@@ -46,6 +52,7 @@ function buildCardPdfHtml({ sale, cards }) {
           detail(labels.printId, sale.fileNumber, true),
           detail(labels.quantity, cards.length, true),
         ].join('') : ''}
+        ${detail(labels.generated, generated, true)}
       </div>
     </article>
   `;

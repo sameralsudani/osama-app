@@ -22,7 +22,7 @@ import * as XLSX from 'xlsx';
 import categoryTags from '../electron/assets/category-tags.json';
 import { getNextLanguage, localizeError, messages } from './i18n.js';
 import { getImportOrders, removeUploadedCategory, withMissingExpirationDate } from './import-queue.js';
-import { cardExportRows, filePart, formatCardTxt, hasSingleCardCategory, maskPin, parseUploadedSheet, parseUploadedTextFile, pdfFileName, txtFileName } from './utils.js';
+import { cardExportRows, filePart, formatCardTxt, formatOrderDate, getCategoryLabel, hasSingleCardCategory, maskPin, parseUploadedSheet, parseUploadedTextFile, pdfFileName, txtFileName } from './utils.js';
 import './App.css';
 
 const today = () => {
@@ -54,6 +54,8 @@ function App() {
   const t = messages[language];
   const direction = language === 'ar' ? 'rtl' : 'ltr';
   const [activePage, setActivePage] = useState('home');
+  const [appVersion, setAppVersion] = useState(null);
+  const [versionError, setVersionError] = useState(false);
   const [cards, setCards] = useState([]);
   const [totalCards, setTotalCards] = useState(0);
   const [dashboard, setDashboard] = useState({ total: 0, available: 0, sold: 0, soldToday: 0, categories: [] });
@@ -247,6 +249,24 @@ function App() {
     document.documentElement.dir = direction;
     document.title = t.documentTitle;
   }, [direction, language, t]);
+
+  useEffect(() => {
+    if (!window.cardApp) return undefined;
+    let active = true;
+    const loadVersion = async () => {
+      try {
+        if (typeof window.cardApp.getVersion !== 'function') throw new Error('App version bridge is unavailable.');
+        const version = await window.cardApp.getVersion();
+        if (typeof version !== 'string' || !version.trim()) throw new Error('App version is invalid.');
+        if (active) setAppVersion(version);
+      } catch (error) {
+        console.error('Unable to load app version', error);
+        if (active) setVersionError(true);
+      }
+    };
+    void loadVersion();
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     if (notice?.type !== 'success') return undefined;
@@ -515,7 +535,7 @@ function App() {
       setSelectedIds([]);
       setOffset(0);
       await loadData();
-      const message = `${row.category}: ${t.importSummary(result)}`;
+      const message = `${getCategoryLabel(row.category)}: ${t.importSummary(result)}`;
       flash(result.invalid || result.duplicates ? 'warning' : 'success', message);
     } catch (error) {
       console.error(`Unable to import category ${row.category}`, error);
@@ -646,8 +666,8 @@ function App() {
     setSavingOrder(true);
     try {
       const row = {
-        OrderID: order.orderNumber, Company: order.company, Category: order.category,
-        Quantity: order.quantity, OrderDate: order.orderDate, Status: order.status, Batch: order.batch,
+        OrderID: order.orderNumber, Company: order.company, Category: getCategoryLabel(order.category),
+        Quantity: order.quantity, OrderDate: order.orderDate, CreatedAtUTC: order.createdAtUtc || '', Status: order.status, Batch: order.batch,
       };
       const text = [Object.keys(row).map(csvValue).join(','), Object.values(row).map(csvValue).join(',')].join('\r\n');
       const result = await window.cardApp.saveFile({
@@ -710,7 +730,7 @@ function App() {
         data = encodeBase64(text);
       }
       const result = await window.cardApp.saveFile({
-        fileName: format === 'txt' ? txtFileName(exportCards, sale?.company, sale?.saleDate || today()) : `${stem}.${format}`,
+        fileName: format === 'txt' ? txtFileName(exportCards, sale?.company) : `${stem}.${format}`,
         extension: format,
         data,
       });
@@ -952,7 +972,7 @@ function App() {
                 <span className="pin-screen">{maskPin(card.pin)}</span>
                 <span className="pin-print" aria-hidden="true">{card.pin}</span>
               </td>
-              <td><span className="category-chip">{card.category}</span></td>
+              <td><span className="category-chip">{getCategoryLabel(card.category)}</span></td>
               <td>{card.batch || '—'}</td>
               <td>{card.supplier || '—'}</td>
               <td><span className={`status-pill ${card.status}`}>{t[card.status]}</span></td>
@@ -1025,7 +1045,7 @@ function App() {
               <tbody>
                 {dashboard.categories.map((row) => (
                   <tr key={row.category}>
-                    <td><span className="category-chip">{row.category}</span></td>
+                    <td><span className="category-chip">{getCategoryLabel(row.category)}</span></td>
                     <td>{row.available}</td><td>{row.sold}</td><td className="strong">{row.available + row.sold}</td>
                   </tr>
                 ))}
@@ -1071,7 +1091,7 @@ function App() {
           </select>
           <select value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setOffset(0); }} aria-label={t.category}>
             <option value="">{t.allCategories}</option>
-            {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{item.category}</option>)}
+            {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{getCategoryLabel(item.category)}</option>)}
           </select>
         </div>
         {selectedIds.length > 0 && (
@@ -1182,7 +1202,7 @@ function App() {
           <select aria-label={t.category} disabled={savingBulkReturn} value={returnFilters.category}
             onChange={(event) => setReturnFilters({ ...returnFilters, category: event.target.value, offset: 0 })}>
             <option value="">{t.allCategories}</option>
-            {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{item.category}</option>)}
+            {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{getCategoryLabel(item.category)}</option>)}
           </select>
         </div>
         <div className="selection-bar">
@@ -1228,7 +1248,7 @@ function App() {
             <label>{t.category}
               <select required value={bulkSaleForm.category} onChange={(event) => setBulkSaleForm({ ...bulkSaleForm, category: event.target.value })}>
                 <option value="">{t.chooseCategory}</option>
-                {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{item.category}</option>)}
+                {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{getCategoryLabel(item.category)}</option>)}
               </select>
             </label>
             <label>{t.quantity}
@@ -1314,7 +1334,7 @@ function App() {
                 <label>{t.category}
                   <select required disabled={loadingImportFiles || uploadingImportId !== null} value={pasteCategory} onChange={(event) => setPasteCategory(event.target.value)}>
                     <option value="">{t.chooseCategory}</option>
-                    {[...new Set([...Object.keys(categoryTags), ...dashboard.categories.map((item) => item.category)])].map((category) => <option key={category} value={category}>{category}</option>)}
+                    {[...new Set([...Object.keys(categoryTags), ...dashboard.categories.map((item) => item.category)])].map((category) => <option key={category} value={category}>{getCategoryLabel(category)}</option>)}
                   </select>
                 </label>
               </div>
@@ -1326,7 +1346,7 @@ function App() {
             {importRows.filter((row) => row.kind === 'paste').map((row) => (
               <div className="import-file-item paste-queued" key={row.id}>
                 <FiFileText />
-                <span>{row.file.name}: {row.cards.length} — {row.cards[0].category}</span>
+                <span>{row.file.name}: {row.cards.length} — {getCategoryLabel(row.cards[0].category)}</span>
                 <button type="button" className="icon-button import-file-remove" aria-label={t.removeFile(row.file.name)}
                   disabled={loadingImportFiles || uploadingImportId !== null} onClick={() => removeImportRow(row.id)}><FiTrash2 /></button>
               </div>
@@ -1354,6 +1374,7 @@ function App() {
                 <th>{t.category}</th>
                 <th>{t.batchNumber}</th>
                 <th>{t.quantity}</th>
+                <th>{t.detectedExpirationDates}</th>
                 <th>{t.fallbackExpirationDate}</th>
                 <th>{t.action}</th>
               </tr>
@@ -1362,17 +1383,22 @@ function App() {
               {importOrders.map((row) => (
                 <tr key={row.category}>
                   <td><span className="strong">{row.files.join(', ')}</span></td>
-                  <td>{row.category}</td>
+                  <td>{getCategoryLabel(row.category)}</td>
                   <td>
                     <span className="code-cell">{row.batchNumber || '—'}</span>
                     {row.errorMessage && <small className="import-row-error">{row.errorMessage}</small>}
                   </td>
                   <td>{row.cards.length}</td>
                   <td>
+                    {row.expirationDates.length
+                      ? row.expirationDates.map((date) => <div key={date} dir="ltr">{date}</div>)
+                      : '—'}
+                  </td>
+                  <td>
                     {row.cards.some((card) => !card.expiresOn) ? (
                       <label className="import-expiration">
                         <span>{t.missingExpirationCount(row.cards.filter((card) => !card.expiresOn).length)}</span>
-                        <input type="date" aria-label={`${t.fallbackExpirationDate}: ${row.category}`} value={importExpirationDates.get(row.category) || ''}
+                        <input type="date" aria-label={`${t.fallbackExpirationDate}: ${getCategoryLabel(row.category)}`} value={importExpirationDates.get(row.category) || ''}
                           disabled={loadingImportFiles || uploadingImportId !== null}
                           onChange={(event) => {
                             const value = event.target.value;
@@ -1401,7 +1427,7 @@ function App() {
                 </tr>
               ))}
               {!importOrders.length && (
-                <tr><td colSpan="6" className="empty-cell">{t.noImportFiles}</td></tr>
+                <tr><td colSpan="7" className="empty-cell">{t.noImportFiles}</td></tr>
               )}
             </tbody>
           </table>
@@ -1448,7 +1474,7 @@ function App() {
             <label>{t.saleCategory}
               <select value={saleCategory} onChange={(event) => setSaleCategory(event.target.value)}>
                 <option value="">{t.chooseSaleCategory}</option>
-                {saleCategories.map((category) => <option key={category} value={category}>{category}</option>)}
+                {saleCategories.map((category) => <option key={category} value={category}>{getCategoryLabel(category)}</option>)}
               </select>
             </label>
           )}
@@ -1490,7 +1516,9 @@ function App() {
             <tbody>
               {orders.map((order) => (
                 <tr key={order.id}>
-                  <td className="code-cell">{order.orderNumber}</td><td className="strong">{order.company || '—'}</td><td>{order.category}</td><td>{order.quantity}</td><td>{order.orderDate}</td><td className="code-cell">{order.batch || '—'}</td>
+                  <td className="code-cell">{order.orderNumber}</td><td className="strong">{order.company || '—'}</td><td>{getCategoryLabel(order.category)}</td><td>{order.quantity}</td>
+                  <td><bdi>{formatOrderDate(order.orderDate, order.createdAtUtc, t.timePeriods)}</bdi></td>
+                  <td className="code-cell">{order.batch || '—'}</td>
                   <td><span className={`status-pill ${order.status}`}>{t.orderStatuses[order.status]}</span></td>
                   <td><div className="order-actions">
                     {order.status === 'pending' && <>
@@ -1667,6 +1695,7 @@ function App() {
         <footer className="app-footer">
           <span dir="ltr">&copy; {new Date().getFullYear()} Samer Alsudani</span>
           <span>{t.allRightsReserved}</span>
+          <span>{t.appVersion}: {versionError ? t.versionUnavailable : appVersion ? <bdi>{appVersion}</bdi> : '…'}</span>
         </footer>
       </section>
 
@@ -1702,7 +1731,7 @@ function App() {
           <form className="sale-modal order-modal" role="dialog" aria-modal="true" aria-labelledby="order-action-title" onSubmit={confirmOrderAction}>
             <h2 id="order-action-title">{orderAction.kind === 'fulfill' ? t.fulfillOrder : orderAction.kind === 'delete' ? t.deleteOrder : t.cancelOrder}</h2>
             <p>{orderAction.kind === 'fulfill'
-              ? t.fulfillOrderNote(orderAction.order)
+              ? t.fulfillOrderNote({ ...orderAction.order, category: getCategoryLabel(orderAction.order.category) })
               : orderAction.kind === 'delete'
                 ? t.deleteOrderConfirmation(orderAction.order.orderNumber, orderAction.order.linkedCardCount)
               : t.cancelOrderConfirmation(orderAction.order.orderNumber)}</p>

@@ -12,7 +12,7 @@ const REQUIRED_TABLES = {
   batch_sequences: ['batch_date', 'last_sequence'],
 };
 
-function validateBackup(db, current) {
+function validateBackup(db, current, { allowLegacyOrderTimestamp = false } = {}) {
   if (db.pragma('integrity_check', { simple: true }) !== 'ok') throw new Error('Backup database failed its integrity check.');
   if (db.pragma('foreign_key_check').length) throw new Error('Backup database has invalid relationships.');
   for (const [table, columns] of Object.entries(REQUIRED_TABLES)) {
@@ -46,8 +46,15 @@ function validateBackup(db, current) {
       return { type: object.type, name: object.name, columns, foreignKeys, indexes, checks };
     });
   };
+  const backupSchema = schema(db);
+  const currentSchema = schema(current);
+  const backupOrders = backupSchema.find((object) => object.type === 'table' && object.name === 'supplier_orders');
+  const currentOrders = currentSchema.find((object) => object.type === 'table' && object.name === 'supplier_orders');
+  if (allowLegacyOrderTimestamp && !backupOrders.columns.some((column) => column.name === 'created_at_utc')) {
+    currentOrders.columns = currentOrders.columns.filter((column) => column.name !== 'created_at_utc');
+  }
   if (db.pragma('user_version', { simple: true }) !== current.pragma('user_version', { simple: true }) ||
-      JSON.stringify(schema(db)) !== JSON.stringify(schema(current))) {
+      JSON.stringify(backupSchema) !== JSON.stringify(currentSchema)) {
     throw new Error('Backup database schema differs from this app version.');
   }
 }
@@ -105,10 +112,14 @@ async function restoreBackup(database, databasePath, selectedPath, safetyDirecto
   let result;
   let failure;
   try {
-    staged = new Database(stagedPath, { readonly: true, fileMustExist: true });
+    staged = new Database(stagedPath, { fileMustExist: true });
     const currentPageSize = new Database(databasePath, { readonly: true, fileMustExist: true });
     try {
-      validateBackup(staged, currentPageSize);
+      validateBackup(staged, currentPageSize, { allowLegacyOrderTimestamp: true });
+      if (!staged.pragma('table_info(supplier_orders)').some((column) => column.name === 'created_at_utc')) {
+        staged.exec('ALTER TABLE supplier_orders ADD COLUMN created_at_utc TEXT');
+        validateBackup(staged, currentPageSize);
+      }
       if (staged.pragma('page_size', { simple: true }) !== currentPageSize.pragma('page_size', { simple: true })) {
         throw new Error('Backup database page size is incompatible with the current database.');
       }

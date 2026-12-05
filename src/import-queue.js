@@ -20,6 +20,7 @@ export function getImportOrders(files, batches) {
   return [...orders.values()].map((order) => ({
     ...order,
     files: [...order.files.values()],
+    expirationDates: [...new Set(order.cards.map((card) => card.expiresOn).filter(Boolean))].sort(),
   }));
 }
 

@@ -246,6 +246,39 @@ test('restore accepts equivalent schemas created by older migrations', async () 
   }
 });
 
+test('restores a pre-timestamp backup without modifying the original backup', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'order-timestamp-restore-'));
+  const databasePath = path.join(directory, 'current.sqlite');
+  const database = createDatabase(databasePath);
+  try {
+    database.importCards([{ serial: '12345678901', pin: '01234567890123', category: 'EV5' }]);
+    const backupPath = await createBackup(database, directory);
+    const legacy = new Database(backupPath);
+    legacy.exec('ALTER TABLE supplier_orders DROP COLUMN created_at_utc');
+    legacy.close();
+    const incompatiblePath = path.join(directory, 'incompatible.sqlite');
+    fs.copyFileSync(backupPath, incompatiblePath);
+    const incompatible = new Database(incompatiblePath);
+    incompatible.exec('ALTER TABLE cards ADD COLUMN unexpected TEXT');
+    incompatible.close();
+    database.importCards([{ serial: '12345678902', pin: '01234567890124', category: 'EV2' }]);
+    await assert.rejects(restoreBackup(database, databasePath, incompatiblePath, path.join(directory, 'safety')), /schema differs/);
+    assert.equal(database.getDashboard().total, 2);
+    await restoreBackup(database, databasePath, backupPath, path.join(directory, 'safety'));
+    assert.equal(database.getDashboard().total, 1);
+    assert.equal(database.listOrders()[0].createdAtUtc, null);
+    const original = new Database(backupPath, { readonly: true });
+    try {
+      assert.equal(original.pragma('table_info(supplier_orders)').some((column) => column.name === 'created_at_utc'), false);
+    } finally {
+      original.close();
+    }
+  } finally {
+    database.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('an interrupted restore rolls back the live database and retains the safety copy', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'card-restore-interrupted-'));
   const databasePath = path.join(directory, 'current.sqlite');
@@ -368,6 +401,7 @@ test('supplier fulfillment rejects quantity, category, invalid and duplicate rec
 
 test('ordinary imports create completed supplier orders per category for newly accepted cards only', () => {
   withDatabase((database) => {
+    const started = Date.now();
     const cards = [
       { serial: '12345678901', pin: '01234567890123', category: 'EV1' },
       { serial: '12345678902', pin: '01234567890123', category: 'EV2' },
@@ -379,6 +413,12 @@ test('ordinary imports create completed supplier orders per category for newly a
     assert.equal(orders.length, 2);
     assert.equal(orders.find((order) => order.category === 'EV1').quantity, 2);
     assert.ok(orders.every((order) => order.status === 'completed' && order.company === 'Supplier' && order.batch === 'BATCH-1'));
+    assert.deepEqual(database.listOrders({ query: '2000iqd' }).map((order) => order.category), ['EV2']);
+    assert.deepEqual(database.listOrders({ query: 'EV2' }).map((order) => order.category), ['EV2']);
+    assert.ok(orders.every((order) => {
+      const created = Date.parse(order.createdAtUtc);
+      return order.createdAtUtc.endsWith('Z') && created >= started && created <= Date.now();
+    }));
     for (const order of orders) {
       const received = database.listCards().cards.filter((card) => card.orderId === order.id);
       assert.equal(received.length, order.quantity);
@@ -388,6 +428,30 @@ test('ordinary imports create completed supplier orders per category for newly a
     database.importCards([{ serial: 'bad', pin: 'invalid', category: 'EV3' }]);
     assert.equal(database.listOrders().length, 2);
   });
+});
+
+test('migrates existing orders without inventing timestamps and persists new timestamps', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'order-timestamps-'));
+  const databasePath = path.join(directory, 'cards.sqlite');
+  let database = createDatabase(databasePath);
+  try {
+    database.importCards([{ serial: '12345678901', pin: '01234567890123', category: 'EV5' }]);
+    database.close();
+    database = null;
+    const legacy = new Database(databasePath);
+    legacy.exec('ALTER TABLE supplier_orders DROP COLUMN created_at_utc');
+    legacy.close();
+    database = createDatabase(databasePath);
+    assert.equal(database.listOrders()[0].createdAtUtc, null);
+    const pending = database.createOrder({ company: 'Supplier', category: 'EV5', quantity: 1, orderDate: '2026-12-01' });
+    assert.match(pending.createdAtUtc, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    database.close();
+    database = createDatabase(databasePath);
+    assert.equal(database.listOrders().find((order) => order.id === pending.id).createdAtUtc, pending.createdAtUtc);
+  } finally {
+    database?.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('deleting an order removes only its linked cards and persists across restart', () => {
