@@ -1,7 +1,7 @@
 {
   "name": "card-inventory-desktop",
   "private": true,
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Offline card inventory and sales desktop app",
   "type": "module",
   "main": "electron/main.cjs",
