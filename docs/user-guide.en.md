@@ -82,6 +82,8 @@ Existing batches appear as Completed orders, grouped by supplier, category, and 
 
 Open **Inventory & Search**. Search by Card ID, serial number, PIN, or Print ID; partial values are accepted. Filter the results by status (available/sold) and category.
 
+Click a Card ID, serial number, Print ID, order number, or batch number in the tables to copy it. A confirmation appears beside the identifier when copying succeeds.
+
 Card PINs in the app's tables are masked except for their last four digits. Search still uses the full PIN, and exported files and printed lists contain the full PIN; protect them accordingly.
 
 The table displays 25 cards per page by default. Pagination controls above and below the table let you choose 25, 50, or 100 cards per page, move to the previous/next page, or jump directly to a page. The bottom pagination stays visible while scrolling the inventory. Changing search, filters, or page size returns to the first page. Only available cards can be selected. Selections remain in place when moving between pages. **Record sale & export TXT** and **Record sale & export PDF** ask for the recipient and sale date, record the cards as sold, then open a save dialog for the chosen format. If you cancel the save dialog or saving fails, the sale remains recorded. **Export CSV** exports a spreadsheet-friendly file without changing card status.

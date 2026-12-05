@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
   FiArchive,
@@ -50,6 +50,49 @@ const encodeBase64 = (value) => {
   bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
   return btoa(binary);
 };
+
+function CopyableIdentifier({ value, label, className, t, onCopy }) {
+  const [copied, setCopied] = useState(null);
+  const popupRef = useRef(null);
+
+  useEffect(() => {
+    if (!copied) return undefined;
+    const timeout = setTimeout(() => setCopied(null), 3000);
+    return () => clearTimeout(timeout);
+  }, [copied]);
+
+  useLayoutEffect(() => {
+    if (!copied) return;
+    const popup = popupRef.current;
+    popup.style.bottom = '';
+    popup.style.top = '';
+    popup.style.left = '';
+    const table = popup.closest('.table-scroll').getBoundingClientRect();
+    const content = popup.closest('.page-content')?.getBoundingClientRect();
+    const bounds = {
+      left: Math.max(0, table.left, content?.left ?? 0),
+      right: Math.min(window.innerWidth, table.right, content?.right ?? window.innerWidth),
+      top: Math.max(0, table.top, content?.top ?? 0),
+    };
+    const rect = popup.getBoundingClientRect();
+    if (rect.top < bounds.top) {
+      popup.style.bottom = 'auto';
+      popup.style.top = 'calc(100% + 5px)';
+    }
+    const offset = Math.max(0, bounds.left - rect.left) - Math.max(0, rect.right - bounds.right);
+    if (offset) popup.style.left = `calc(50% + ${offset}px)`;
+  }, [copied]);
+
+  return (
+    <span className="copyable-identifier">
+      <button type="button" className={`copy-identifier ${className}`} dir="ltr"
+        title={t.copyIdentifier(label)} aria-label={`${t.copyIdentifier(label)}: ${value}`}
+        onClick={async () => { setCopied(null); if (await onCopy(value)) setCopied({}); }}>{value}</button>
+      <span ref={popupRef} className="copy-confirmation" role="status" aria-live="polite" dir="auto">{copied && t.identifierCopied}</span>
+    </span>
+  );
+}
+
 function App() {
   const [language, setLanguage] = useState('ar');
   const t = messages[language];
@@ -122,6 +165,7 @@ function App() {
   const [duplicateSearch, setDuplicateSearch] = useState('');
   const [duplicateOffset, setDuplicateOffset] = useState(0);
   const [notice, setNotice] = useState(null);
+  const [copyNotice, setCopyNotice] = useState(null);
   const [importRows, setImportRows] = useState([]);
   const [importBatches, setImportBatches] = useState(() => new Map());
   const [importExpirationDates, setImportExpirationDates] = useState(() => new Map());
@@ -372,6 +416,23 @@ function App() {
   const saleCardsPageOffset = Math.min(saleCardsOffset, Math.max(0, Math.ceil(visibleSaleCards.length / saleCardsPageSize) - 1) * saleCardsPageSize);
 
   const flash = (type, text) => setNotice({ type, text });
+
+  const copyIdentifier = async (value) => {
+    try {
+      if (typeof window.cardApp?.copyIdentifier !== 'function') throw new Error('Clipboard bridge is unavailable.');
+      await window.cardApp.copyIdentifier(value);
+      setCopyNotice(null);
+      return true;
+    } catch (error) {
+      console.error('Unable to copy identifier', error);
+      setCopyNotice({ type: 'error', text: t.identifierCopyFailed });
+      return false;
+    }
+  };
+
+  const renderIdentifier = (value, label, className = '') => value ? (
+    <CopyableIdentifier key={value} value={value} label={label} className={className} t={t} onCopy={copyIdentifier} />
+  ) : '—';
 
   const backupDatabase = async () => {
     if (backingUp) return;
@@ -1052,17 +1113,17 @@ function App() {
                   />
                 </td>
               )}
-              <td><span className="card-id">{card.cardId}</span></td>
-              <td className="code-cell">{card.serial}</td>
+              <td>{renderIdentifier(card.cardId, t.cardId, 'card-id')}</td>
+              <td className="code-cell">{renderIdentifier(card.serial, t.serialNumber)}</td>
               <td className="code-cell">
                 <span className="pin-screen">{maskPin(card.pin)}</span>
                 <span className="pin-print" aria-hidden="true">{card.pin}</span>
               </td>
               <td><span className="category-chip">{getCategoryLabel(card.category)}</span></td>
-              <td>{card.batch || '—'}</td>
+              <td>{renderIdentifier(card.batch, t.batch)}</td>
               <td>{card.supplier || '—'}</td>
               <td><span className={`status-pill ${card.status}`}>{t[card.status]}</span></td>
-              <td className="code-cell">{card.printId || '—'}</td>
+              <td className="code-cell">{renderIdentifier(card.printId, t.printId)}</td>
               {showActions && <td>{card.status === 'sold' && (
                 <button className="button button-outline button-small" onClick={() => setReturningCard(card)}>{t.returnToInventory}</button>
               )}</td>}
@@ -1479,7 +1540,7 @@ function App() {
                   <td><span className="strong">{row.files.join(', ')}</span></td>
                   <td>{getCategoryLabel(row.category)}</td>
                   <td>
-                    <span className="code-cell">{row.batchNumber || '—'}</span>
+                    <span className="code-cell">{renderIdentifier(row.batchNumber, t.batchNumber)}</span>
                     {row.errorMessage && <small className="import-row-error">{row.errorMessage}</small>}
                   </td>
                   <td>{row.cards.length}</td>
@@ -1661,9 +1722,9 @@ function App() {
             <tbody>
               {(preparingPrint ? orders : orders.slice(orderPageOffset, orderPageOffset + orderPageSize)).map((order, index) => (
                 <tr key={order.id}>
-                  <td>{(preparingPrint ? 0 : orderPageOffset) + index + 1}</td><td className="code-cell">{order.orderNumber}</td><td className="strong">{order.company || '—'}</td><td>{getCategoryLabel(order.category)}</td><td>{order.quantity}</td>
+                  <td>{(preparingPrint ? 0 : orderPageOffset) + index + 1}</td><td className="code-cell">{renderIdentifier(order.orderNumber, t.orderNumber)}</td><td className="strong">{order.company || '—'}</td><td>{getCategoryLabel(order.category)}</td><td>{order.quantity}</td>
                   <td><bdi>{formatOrderDate(order.orderDate, order.createdAtUtc, t.timePeriods)}</bdi></td>
-                  <td className="code-cell">{order.batch || '—'}</td>
+                  <td className="code-cell">{renderIdentifier(order.batch, t.batch)}</td>
                   <td><span className={`status-pill ${order.status}`}>{t.orderStatuses[order.status]}</span></td>
                   <td><div className="order-actions">
                     {order.status === 'pending' && <>
@@ -1846,6 +1907,11 @@ function App() {
         </footer>
       </section>
 
+      <div className={`copy-notice${copyNotice ? ` ${copyNotice.type}` : ''}`} role="status" aria-live="polite">
+        {copyNotice?.text}
+        {copyNotice?.type === 'error' && <button type="button" onClick={() => setCopyNotice(null)} aria-label={t.closeNotice}><FiX /></button>}
+      </div>
+
       {resetQueueConfirmation && (
         <div className="modal-backdrop" role="presentation">
           <section className="sale-modal" role="dialog" aria-modal="true" aria-labelledby="reset-queue-title">
@@ -1875,13 +1941,13 @@ function App() {
                 <tbody>
                   {matchingDuplicates.slice(duplicateOffset, duplicateOffset + 50).map((card, index) => (
                     <tr key={duplicateOffset + index}>
-                      <td className="code-cell">{card.serial}</td>
-                      <td className="code-cell">{card.cardId}</td>
+                      <td className="code-cell">{renderIdentifier(card.serial, t.serialNumber)}</td>
+                      <td className="code-cell">{renderIdentifier(card.cardId, t.cardId)}</td>
                       <td>{getCategoryLabel(card.category)}</td>
-                      <td className="code-cell">{card.batch || '—'}</td>
+                      <td className="code-cell">{renderIdentifier(card.batch, t.batch)}</td>
                       <td>{card.supplier || '—'}</td>
                       <td><span className={`status-pill ${card.status}`}>{t[card.status]}</span></td>
-                      <td className="code-cell">{card.printId || '—'}</td>
+                      <td className="code-cell">{renderIdentifier(card.printId, t.printId)}</td>
                     </tr>
                   ))}
                   {!matchingDuplicates.length && <tr><td className="empty-cell" colSpan="7">{t.noMatchingCards}</td></tr>}

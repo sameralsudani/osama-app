@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createDatabase } = require('./database.cjs');
@@ -94,6 +94,10 @@ function createWindow() {
 
 function registerHandlers() {
   ipcMain.handle('app:version', () => app.getVersion());
+  ipcMain.handle('clipboard:copy-identifier', (_event, identifier) => {
+    if (typeof identifier !== 'string' || !identifier.trim()) throw new Error('Invalid identifier.');
+    clipboard.writeText(identifier);
+  });
   const handle = (channel, handler) => ipcMain.handle(channel, async (...args) => {
     if (restoreInProgress) throw new Error('A database restore is in progress.');
     if (resetInProgress) throw new Error('A database reset is in progress.');

@@ -27,6 +27,8 @@ test('restore IPC cancels safely, blocks conflicting operations, and restarts af
     let confirmation = 0;
     let relaunches = 0;
     let exits = 0;
+    let copiedIdentifier;
+    let clipboardError;
     let resolveReady;
     const ready = new Promise((resolve) => { resolveReady = resolve; });
     class Window {
@@ -54,6 +56,10 @@ test('restore IPC cancels safely, blocks conflicting operations, and restarts af
       app,
       BrowserWindow: Window,
       ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
+      clipboard: { writeText: (value) => {
+        if (clipboardError) throw clipboardError;
+        copiedIdentifier = value;
+      } },
       dialog: {
         showOpenDialog: () => openDialog(),
         showMessageBox: async (_window, options) => {
@@ -73,6 +79,14 @@ test('restore IPC cancels safely, blocks conflicting operations, and restarts af
     await ready;
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(await handlers.get('app:version')(), '0.1.2-test');
+    const copyIdentifier = handlers.get('clipboard:copy-identifier');
+    copyIdentifier(null, '000012345678901');
+    assert.equal(copiedIdentifier, '000012345678901');
+    assert.throws(() => copyIdentifier(null, ''), /Invalid identifier/);
+    assert.throws(() => copyIdentifier(null, 123), /Invalid identifier/);
+    clipboardError = new Error('Clipboard unavailable');
+    assert.throws(() => copyIdentifier(null, 'CARD-001'), /Clipboard unavailable/);
+    clipboardError = null;
     const pendingOrder = await handlers.get('orders:create')(null, {
       company: 'Supplier', category: 'EV10', quantity: 1, orderDate: '2026-12-01',
     });
