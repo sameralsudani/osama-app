@@ -319,15 +319,52 @@ test('imports valid cards, reports invalid rows, and skips duplicate serials', (
       { serial: 'bad-serial', pin: '01234567890123', category: 'EV1' },
     ];
 
-    assert.deepEqual(database.importCards(cards, { source: 'Test source' }), {
-      inserted: 1,
-      duplicates: 1,
-      invalid: 1,
-    });
+    const imported = database.importCards(cards, { source: 'Test source' });
+    assert.equal(imported.inserted, 1);
+    assert.equal(imported.duplicates, 1);
+    assert.equal(imported.invalid, 1);
+    assert.deepEqual(imported.duplicateCards, [{
+      cardId: 'CARD-00000001', serial: '12345678901', category: 'EV1',
+      batch: '', supplier: 'Test source', status: 'available', printId: null,
+    }]);
     const result = database.listCards();
     assert.equal(result.total, 1);
     assert.equal(result.cards[0].cardId, 'CARD-00000001');
     assert.equal(result.cards[0].source, 'Test source');
+  });
+});
+
+test('duplicate review retains every skipped occurrence and existing inventory details', () => {
+  withDatabase((database) => {
+    const existing = { serial: '12345678901', pin: '01234567890123', category: 'EV1' };
+    const fresh = { serial: '12345678902', pin: '01234567890123', category: 'EV5' };
+    database.importCards([existing], { supplier: 'Original supplier', batch: 'OLD' });
+    const sale = database.recordSale({ cardIds: [1], company: 'Buyer', saleDate: '2026-12-01' });
+    const result = database.importCards([
+      { ...existing, category: 'EV5' }, fresh, fresh, existing, { ...existing, pin: 'invalid' },
+    ], { supplier: 'New supplier', batch: 'NEW' });
+    const freshCardId = database.listCards({ query: fresh.serial }).cards[0].cardId;
+    assert.deepEqual([result.inserted, result.duplicates, result.invalid], [1, 3, 1]);
+    assert.deepEqual(result.duplicateCards, [
+      { cardId: 'CARD-00000001', serial: existing.serial, category: 'EV1', batch: 'OLD', supplier: 'Original supplier', status: 'sold', printId: sale.fileNumber },
+      { cardId: freshCardId, serial: fresh.serial, category: 'EV5', batch: 'NEW', supplier: 'New supplier', status: 'available', printId: null },
+      { cardId: 'CARD-00000001', serial: existing.serial, category: 'EV1', batch: 'OLD', supplier: 'Original supplier', status: 'sold', printId: sale.fileNumber },
+    ]);
+    assert.ok(result.duplicateCards.every((card) => !('pin' in card)));
+    assert.equal(database.getDashboard().total, 2);
+  });
+});
+
+test('duplicate review handles more than 900 different existing cards', () => {
+  withDatabase((database) => {
+    const cards = Array.from({ length: 901 }, (_, index) => ({
+      serial: String(10000000000 + index), pin: '01234567890123', category: 'EV5',
+    }));
+    database.importCards(cards);
+    const result = database.importCards(cards);
+    assert.equal(result.duplicates, 901);
+    assert.deepEqual(result.duplicateCards.map((card) => card.serial), cards.map((card) => card.serial));
+    assert.equal(database.getDashboard().total, 901);
   });
 });
 
@@ -408,7 +445,7 @@ test('ordinary imports create completed supplier orders per category for newly a
       { serial: '12345678903', pin: '01234567890123', category: 'EV1' },
       { serial: 'invalid', pin: '01234567890123', category: 'EV1' },
     ];
-    assert.deepEqual(database.importCards(cards, { batch: 'BATCH-1', supplier: 'Supplier' }), { inserted: 3, duplicates: 0, invalid: 1 });
+    assert.deepEqual(database.importCards(cards, { batch: 'BATCH-1', supplier: 'Supplier' }), { inserted: 3, duplicates: 0, invalid: 1, duplicateCards: [] });
     const orders = database.listOrders();
     assert.equal(orders.length, 2);
     assert.equal(orders.find((order) => order.category === 'EV1').quantity, 2);
@@ -512,6 +549,8 @@ test('order deletion requires all sold cards to be returned and removes their pa
     assert.deepEqual(database.getSaleCards(resale.id).cards, []);
     assert.equal(database.listSales().find((item) => item.id === sale.id).count, 1);
     assert.equal(database.listSales().find((item) => item.id === resale.id).count, 0);
+    assert.deepEqual(database.listSales().find((item) => item.id === sale.id).categories, ['EV2']);
+    assert.deepEqual(database.listSales().find((item) => item.id === resale.id).categories, []);
     assert.equal(database.getCardsByIds([3])[0].status, 'sold');
   });
 });
@@ -741,6 +780,7 @@ test('records card sales atomically and allows searches by card and print ID', (
     assert.equal(database.listCards({ query: sale.fileNumber }).total, 2);
     assert.equal(database.listCards({ query: 'CARD-00000001' }).cards[0].status, 'sold');
     assert.equal(database.listSales({ fromDate: '2026-11-30', toDate: '2026-11-30' })[0].count, 2);
+    assert.deepEqual(database.listSales({ fromDate: '2026-11-30', toDate: '2026-11-30' })[0].categories, ['EV1']);
     assert.equal(database.getSaleCards(sale.id).cards.length, 2);
     assert.equal(database.getSaleCards(sale.id).cards[0].status, 'sold');
     assert.equal(database.getCardsByIds([1, 2]).length, 2);
@@ -1041,18 +1081,21 @@ test('returns sold cards without losing sale membership after resale', () => {
         database.importCards([
           { serial: '12345678901', pin: '01234567890123', category: 'EV1' },
           { serial: '12345678902', pin: '11234567890123', category: 'EV2' },
+          { serial: '12345678903', pin: '21234567890123', category: 'EV,legacy' },
         ]);
         assert.throws(() => database.returnCard(1), /Only sold cards/);
         assert.throws(() => database.returnCard(999), /Card not found/);
         assert.throws(() => database.returnCard('1'), /Invalid card ID/);
         const sale = database.recordSale({ cardIds: [1], company: 'Original buyer', saleDate: '2026-11-30' });
         addLegacySaleCard(databasePath, sale.id, 2);
+        addLegacySaleCard(databasePath, sale.id, 3);
         database.returnCard(1);
         assert.throws(() => database.returnCard(1), /Only sold cards/);
         assert.equal(database.getCardsByIds([1])[0].status, 'available');
         assert.equal(database.getCardsByIds([1])[0].saleId, null);
-        assert.equal(database.getDashboard().sold, 1);
-        assert.equal(database.listSales()[0].count, 2);
+        assert.equal(database.getDashboard().sold, 2);
+        assert.equal(database.listSales()[0].count, 3);
+        assert.deepEqual(new Set(database.listSales()[0].categories), new Set(['EV1', 'EV2', 'EV,legacy']));
         const returned = database.getSaleCards(sale.id).cards.find((card) => card.id === 1);
         assert.equal(returned.status, 'returned');
         assert.equal(returned.printId, sale.fileNumber);
@@ -1062,7 +1105,9 @@ test('returns sold cards without losing sale membership after resale', () => {
         assert.equal(database.getSaleCards(nextSale.id).cards[0].status, 'sold');
         assert.equal(database.getSaleCards(sale.id).cards.find((card) => card.id === 1).printId, sale.fileNumber);
         assert.equal(database.getSaleCards(nextSale.id).cards[0].printId, nextSale.fileNumber);
-        assert.equal(database.listCards({ query: sale.fileNumber }).total, 2);
+        assert.equal(database.listCards({ query: sale.fileNumber }).total, 3);
+        assert.deepEqual(database.listSales().find((item) => item.id === nextSale.id).categories, ['EV1']);
+        assert.deepEqual(new Set(database.listSales().find((item) => item.id === sale.id).categories), new Set(['EV1', 'EV2', 'EV,legacy']));
       });
     });
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getImportOrders, removeUploadedCategory, withMissingExpirationDate } from './import-queue.js';
+import { getImportOrders, removeUploadedCategory, uploadImportOrders, withMissingExpirationDate } from './import-queue.js';
 
 test('groups each category across files and keeps its batch and source files', () => {
   const files = [
@@ -66,4 +66,50 @@ test('requires a valid fallback date only for cards missing expiration', () => {
   ]);
   assert.deepEqual(cards, [{ expiresOn: '2029-01-02' }, { expiresOn: '' }]);
   assert.deepEqual(withMissingExpirationDate([cards[0]], ''), [cards[0]]);
+});
+
+test('uploads categories sequentially, reports each result and continues after failures', async () => {
+  const orders = [{ category: 'EV5' }, { category: 'EV10' }, { category: 'EV15' }];
+  const events = [];
+  let releaseFirst;
+  const first = new Promise((resolve) => { releaseFirst = resolve; });
+  const run = uploadImportOrders(orders, async (order) => {
+    events.push(`start:${order.category}`);
+    if (order.category === 'EV5') await first;
+    if (order.category === 'EV10') throw new Error('Import failed');
+    return { inserted: 1, duplicates: 0, invalid: 0 };
+  }, (order, status) => events.push(`${status.state}:${order.category}`));
+  assert.deepEqual(events, ['pending:EV5', 'pending:EV10', 'pending:EV15', 'uploading:EV5', 'start:EV5']);
+  releaseFirst();
+  assert.equal(await run, 2);
+  assert.deepEqual(events, [
+    'pending:EV5', 'pending:EV10', 'pending:EV15',
+    'uploading:EV5', 'start:EV5', 'completed:EV5',
+    'uploading:EV10', 'start:EV10', 'failed:EV10',
+    'uploading:EV15', 'start:EV15', 'completed:EV15',
+  ]);
+});
+
+test('retrying failed categories does not re-upload categories already removed from the queue', async () => {
+  const files = [{ id: 1, file: { name: 'cards.csv' }, cards: [
+    { category: 'EV5' }, { category: 'EV10' },
+  ] }];
+  let remaining = files;
+  const attempts = [];
+  const statuses = new Map();
+  const upload = async (order) => {
+    attempts.push(order.category);
+    if (order.category === 'EV10' && attempts.filter((category) => category === 'EV10').length === 1) {
+      throw new Error('Retry needed');
+    }
+    remaining = removeUploadedCategory(remaining, order.category);
+    return { inserted: 1, duplicates: 0, invalid: 0 };
+  };
+  const update = (order, status) => statuses.set(order.category, status);
+  assert.equal(await uploadImportOrders(getImportOrders(remaining, new Map()), upload, update), 1);
+  assert.equal(statuses.get('EV10').state, 'failed');
+  assert.equal(statuses.get('EV10').error.message, 'Retry needed');
+  assert.equal(await uploadImportOrders(getImportOrders(remaining, new Map()), upload, update), 1);
+  assert.deepEqual(attempts, ['EV5', 'EV10', 'EV10']);
+  assert.deepEqual(remaining, []);
 });

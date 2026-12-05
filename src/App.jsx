@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   FiArchive,
   FiBarChart2,
@@ -21,7 +22,7 @@ import {
 import * as XLSX from 'xlsx';
 import categoryTags from '../electron/assets/category-tags.json';
 import { getNextLanguage, localizeError, messages } from './i18n.js';
-import { getImportOrders, removeUploadedCategory, withMissingExpirationDate } from './import-queue.js';
+import { getImportOrders, removeUploadedCategory, uploadImportOrders, withMissingExpirationDate } from './import-queue.js';
 import { cardExportRows, filePart, formatCardTxt, formatOrderDate, getCategoryLabel, hasSingleCardCategory, maskPin, parseUploadedSheet, parseUploadedTextFile, pdfFileName, txtFileName } from './utils.js';
 import './App.css';
 
@@ -84,6 +85,11 @@ function App() {
   const [statusFilter, setStatusFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [salesSearch, setSalesSearch] = useState('');
+  const [salesOffset, setSalesOffset] = useState(0);
+  const [salesPageSize, setSalesPageSize] = useState(25);
+  const [saleCardsOffset, setSaleCardsOffset] = useState(0);
+  const [saleCardsPageSize, setSaleCardsPageSize] = useState(25);
+  const [preparingPrint, setPreparingPrint] = useState(false);
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [offset, setOffset] = useState(0);
@@ -97,7 +103,14 @@ function App() {
   const [automaticBackup, setAutomaticBackup] = useState(null);
   const [configuringBackup, setConfiguringBackup] = useState(false);
   const [loadingImportFiles, setLoadingImportFiles] = useState(false);
-  const [uploadingImportId, setUploadingImportId] = useState(null);
+  const [uploadingAll, setUploadingAll] = useState(false);
+  const uploadingAllRef = useRef(false);
+  const [importStatuses, setImportStatuses] = useState(() => new Map());
+  const [completedImports, setCompletedImports] = useState(() => new Map());
+  const [resetQueueConfirmation, setResetQueueConfirmation] = useState(false);
+  const [duplicateReview, setDuplicateReview] = useState(null);
+  const [duplicateSearch, setDuplicateSearch] = useState('');
+  const [duplicateOffset, setDuplicateOffset] = useState(0);
   const [notice, setNotice] = useState(null);
   const [importRows, setImportRows] = useState([]);
   const [importBatches, setImportBatches] = useState(() => new Map());
@@ -107,6 +120,12 @@ function App() {
   const [pasteCategory, setPasteCategory] = useState('');
   const nextImportRowId = useRef(0);
   const importOrders = useMemo(() => getImportOrders(importRows, importBatches), [importRows, importBatches]);
+  const matchingDuplicates = useMemo(() => {
+    if (!duplicateReview) return [];
+    const query = duplicateSearch.trim().toLowerCase();
+    return duplicateReview.cards.filter((card) =>
+      card.serial.toLowerCase().includes(query) || card.cardId.toLowerCase().includes(query));
+  }, [duplicateReview, duplicateSearch]);
   const [saleDialogOpen, setSaleDialogOpen] = useState(false);
   const [saleForm, setSaleForm] = useState({ company: '', source: '', saleDate: today() });
   const [pendingSaleExport, setPendingSaleExport] = useState(null);
@@ -251,6 +270,21 @@ function App() {
   }, [direction, language, t]);
 
   useEffect(() => {
+    setSalesOffset(0);
+  }, [salesSearch, fromDate, toDate]);
+
+  useEffect(() => {
+    const beforePrint = () => flushSync(() => setPreparingPrint(true));
+    const afterPrint = () => setPreparingPrint(false);
+    window.addEventListener('beforeprint', beforePrint);
+    window.addEventListener('afterprint', afterPrint);
+    return () => {
+      window.removeEventListener('beforeprint', beforePrint);
+      window.removeEventListener('afterprint', afterPrint);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!window.cardApp) return undefined;
     let active = true;
     const loadVersion = async () => {
@@ -316,6 +350,8 @@ function App() {
   const visibleSaleCards = saleCategories.length > 1
     ? (saleCategory ? saleCards.filter((card) => card.category === saleCategory) : [])
     : saleCards;
+  const salesPageOffset = Math.min(salesOffset, Math.max(0, Math.ceil(sales.length / salesPageSize) - 1) * salesPageSize);
+  const saleCardsPageOffset = Math.min(saleCardsOffset, Math.max(0, Math.ceil(visibleSaleCards.length / saleCardsPageSize) - 1) * saleCardsPageSize);
 
   const flash = (type, text) => setNotice({ type, text });
 
@@ -416,8 +452,10 @@ function App() {
   const addImportFiles = async (event, kind) => {
     const files = Array.from(event.currentTarget.files || []);
     event.currentTarget.value = '';
-    if (!files.length || !window.cardApp) return;
+    if (!files.length || !window.cardApp || uploadingAllRef.current) return;
 
+    setCompletedImports(new Map());
+    setImportStatuses(new Map());
     setLoadingImportFiles(true);
     setNotice(null);
     const newRows = [];
@@ -458,15 +496,21 @@ function App() {
   };
 
   const retryImportBatch = async (category) => {
+    if (uploadingAllRef.current) return;
     setLoadingImportFiles(true);
     const batch = await reserveImportBatch();
     setImportBatches((current) => new Map(current).set(category, batch));
+    setImportStatuses((current) => {
+      const next = new Map(current);
+      next.delete(category);
+      return next;
+    });
     setLoadingImportFiles(false);
   };
 
   const addPastedContent = async (event) => {
     event.preventDefault();
-    if (loadingImportFiles || uploadingImportId !== null || !window.cardApp) return;
+    if (loadingImportFiles || uploadingAllRef.current || !window.cardApp) return;
     if (!pastedText.trim() || !pasteCategory) {
       flash('error', t.pasteContentRequired);
       return;
@@ -486,6 +530,8 @@ function App() {
       });
       const batches = new Map(importBatches);
       if (!batches.has(pasteCategory)) batches.set(pasteCategory, await reserveImportBatch());
+      setCompletedImports(new Map());
+      setImportStatuses(new Map());
       setImportRows((current) => [...current, {
         id: ++nextImportRowId.current,
         file: { name: t.pastedContent },
@@ -504,54 +550,73 @@ function App() {
     }
   };
 
-  const uploadImportRow = async (row) => {
-    if (!row.cards.length || !row.batchNumber || !window.cardApp || uploadingImportId !== null) return;
-    if (row.hasPastedContent && !importMetadata.supplierId) {
-      flash('error', t.pasteSupplierRequired);
-      return;
-    }
-
-    setUploadingImportId(row.category);
+  const uploadAllImports = async () => {
+    if (!importOrders.length || !window.cardApp || uploadingAllRef.current || loadingImportFiles) return;
+    uploadingAllRef.current = true;
+    setUploadingAll(true);
     setNotice(null);
     try {
-      if (typeof window.cardApp.listSuppliers !== 'function') throw new Error(t.suppliersRestart);
-      const cards = withMissingExpirationDate(row.cards, importExpirationDates.get(row.category) || '');
-      const result = await window.cardApp.importCards(cards, {
-        ...importMetadata,
-        supplierId: importMetadata.supplierId ? Number(importMetadata.supplierId) : null,
-        batch: row.batchNumber,
+      const succeeded = await uploadImportOrders(importOrders, async (row) => {
+        if (row.errorMessage) throw new Error(row.errorMessage);
+        if (!row.batchNumber) throw new Error(t.batchMissing);
+        if (row.hasPastedContent && !importMetadata.supplierId) throw new Error(t.pasteSupplierRequired);
+        if (typeof window.cardApp.listSuppliers !== 'function') throw new Error(t.suppliersRestart);
+        const cards = withMissingExpirationDate(row.cards, importExpirationDates.get(row.category) || '');
+        const result = await window.cardApp.importCards(cards, {
+          ...importMetadata,
+          supplierId: importMetadata.supplierId ? Number(importMetadata.supplierId) : null,
+          batch: row.batchNumber,
+        });
+        setCompletedImports((current) => new Map(current).set(row.category, row));
+        setImportRows((current) => removeUploadedCategory(current, row.category));
+        setImportBatches((current) => {
+          const next = new Map(current);
+          next.delete(row.category);
+          return next;
+        });
+        setImportExpirationDates((current) => {
+          const next = new Map(current);
+          next.delete(row.category);
+          return next;
+        });
+        return result;
+      }, (row, status) => {
+        if (status.state === 'failed') console.error(`Unable to import category ${row.category}`, status.error);
+        setImportStatuses((current) => new Map(current).set(row.category, status));
       });
-      setImportRows((current) => removeUploadedCategory(current, row.category));
-      setImportBatches((current) => {
-        const remaining = new Map(current);
-        remaining.delete(row.category);
-        return remaining;
-      });
-      setImportExpirationDates((current) => {
-        const remaining = new Map(current);
-        remaining.delete(row.category);
-        return remaining;
-      });
-      setSelectedIds([]);
-      setOffset(0);
-      await loadData();
-      const message = `${getCategoryLabel(row.category)}: ${t.importSummary(result)}`;
-      flash(result.invalid || result.duplicates ? 'warning' : 'success', message);
-    } catch (error) {
-      console.error(`Unable to import category ${row.category}`, error);
-      flash('error', t.importFailed(localizeError(error, language)));
+      if (succeeded) {
+        setSelectedIds([]);
+        setOffset(0);
+        await loadData();
+      }
     } finally {
-      setUploadingImportId(null);
+      uploadingAllRef.current = false;
+      setUploadingAll(false);
     }
   };
 
   const removeImportRow = (rowId) => {
-    if (uploadingImportId !== null || loadingImportFiles) return;
+    if (uploadingAllRef.current || loadingImportFiles) return;
     const remaining = importRows.filter((row) => row.id !== rowId);
     const categories = new Set(remaining.flatMap((row) => row.cards.map((card) => card.category)));
     setImportRows(remaining);
     setImportBatches((current) => new Map([...current].filter(([category]) => categories.has(category))));
     setImportExpirationDates((current) => new Map([...current].filter(([category]) => categories.has(category))));
+    setCompletedImports(new Map());
+    setImportStatuses(new Map());
+  };
+
+  const resetImportQueue = () => {
+    if (uploadingAllRef.current || loadingImportFiles) return;
+    setImportRows([]);
+    setImportBatches(new Map());
+    setImportExpirationDates(new Map());
+    setImportStatuses(new Map());
+    setCompletedImports(new Map());
+    setDuplicateReview(null);
+    setDuplicateSearch('');
+    setDuplicateOffset(0);
+    setResetQueueConfirmation(false);
   };
 
   const confirmOrderAction = async (event) => {
@@ -858,7 +923,10 @@ function App() {
     try {
       const details = await window.cardApp.getSaleCards(saleId);
       if (!details) throw new Error(t.saleNotFound);
-      if (saleId !== selectedSale) setSaleCategory('');
+      if (saleId !== selectedSale) {
+        setSaleCategory('');
+        setSaleCardsOffset(0);
+      }
       setSelectedSale(saleId);
       setSaleCards(details.cards);
     } catch (error) {
@@ -1300,7 +1368,7 @@ function App() {
                     aria-label={title}
                     accept={accept}
                     multiple
-                    disabled={loadingImportFiles || uploadingImportId !== null}
+                    disabled={loadingImportFiles || uploadingAll}
                     onChange={(event) => addImportFiles(event, kind)}
                   />
                 </label>
@@ -1314,7 +1382,7 @@ function App() {
                           type="button"
                           className="icon-button import-file-remove"
                           aria-label={t.removeFile(row.file.name)}
-                          disabled={loadingImportFiles || uploadingImportId !== null}
+                          disabled={loadingImportFiles || uploadingAll}
                           onClick={() => removeImportRow(row.id)}
                         >
                           <FiTrash2 />
@@ -1332,29 +1400,29 @@ function App() {
               <p className="paste-hint">{t.pasteInstructions}</p>
               <div className="form-grid paste-fields">
                 <label>{t.category}
-                  <select required disabled={loadingImportFiles || uploadingImportId !== null} value={pasteCategory} onChange={(event) => setPasteCategory(event.target.value)}>
+                  <select required disabled={loadingImportFiles || uploadingAll} value={pasteCategory} onChange={(event) => setPasteCategory(event.target.value)}>
                     <option value="">{t.chooseCategory}</option>
                     {[...new Set([...Object.keys(categoryTags), ...dashboard.categories.map((item) => item.category)])].map((category) => <option key={category} value={category}>{getCategoryLabel(category)}</option>)}
                   </select>
                 </label>
               </div>
               <label className="paste-input">{t.pasteTextLabel}
-                <textarea required dir="ltr" value={pastedText} disabled={loadingImportFiles || uploadingImportId !== null} onChange={(event) => setPastedText(event.target.value)} placeholder={t.pastePlaceholder} />
+                <textarea required dir="ltr" value={pastedText} disabled={loadingImportFiles || uploadingAll} onChange={(event) => setPastedText(event.target.value)} placeholder={t.pastePlaceholder} />
               </label>
-              <button type="submit" className="button button-outline" disabled={loadingImportFiles || uploadingImportId !== null}>{t.addPastedContent}</button>
+              <button type="submit" className="button button-outline" disabled={loadingImportFiles || uploadingAll}>{t.addPastedContent}</button>
             </form>
             {importRows.filter((row) => row.kind === 'paste').map((row) => (
               <div className="import-file-item paste-queued" key={row.id}>
                 <FiFileText />
                 <span>{row.file.name}: {row.cards.length} — {getCategoryLabel(row.cards[0].category)}</span>
                 <button type="button" className="icon-button import-file-remove" aria-label={t.removeFile(row.file.name)}
-                  disabled={loadingImportFiles || uploadingImportId !== null} onClick={() => removeImportRow(row.id)}><FiTrash2 /></button>
+                  disabled={loadingImportFiles || uploadingAll} onClick={() => removeImportRow(row.id)}><FiTrash2 /></button>
               </div>
             ))}
           </div>
         </div>
         <div className="form-grid">
-          <label>{t.supplierCompany}<select disabled={loadingSuppliers || uploadingImportId !== null} value={importMetadata.supplierId} onChange={(event) => setImportMetadata({ supplierId: event.target.value })}>
+          <label>{t.supplierCompany}<select disabled={loadingSuppliers || uploadingAll} value={importMetadata.supplierId} onChange={(event) => setImportMetadata({ supplierId: event.target.value })}>
               <option value="">{t.supplierSelectPlaceholder}</option>
               {suppliers.filter((supplier) => supplier.active).map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}
           </select></label>
@@ -1366,6 +1434,14 @@ function App() {
       </section>
       <section className="panel import-queue-panel">
         <SectionHeading title={t.uploadQueueTitle} subtitle={t.uploadQueueDescription} />
+        <div className="import-queue-actions">
+          <button type="button" className="button button-primary"
+            disabled={!importOrders.length || loadingImportFiles || uploadingAll}
+            onClick={uploadAllImports}><FiUploadCloud />{uploadingAll ? t.importing : t.uploadAll}</button>
+          <button type="button" className="button button-outline"
+            disabled={(!importRows.length && !completedImports.size) || loadingImportFiles || uploadingAll}
+            onClick={() => setResetQueueConfirmation(true)}><FiRotateCcw />{t.resetUploadQueue}</button>
+        </div>
         <div className="table-scroll">
           <table className="data-table">
             <thead>
@@ -1376,11 +1452,11 @@ function App() {
                 <th>{t.quantity}</th>
                 <th>{t.detectedExpirationDates}</th>
                 <th>{t.fallbackExpirationDate}</th>
-                <th>{t.action}</th>
+                <th>{t.status}</th>
               </tr>
             </thead>
             <tbody>
-              {importOrders.map((row) => (
+              {[...completedImports.values(), ...importOrders].map((row) => (
                 <tr key={row.category}>
                   <td><span className="strong">{row.files.join(', ')}</span></td>
                   <td>{getCategoryLabel(row.category)}</td>
@@ -1395,11 +1471,11 @@ function App() {
                       : '—'}
                   </td>
                   <td>
-                    {row.cards.some((card) => !card.expiresOn) ? (
+                    {!completedImports.has(row.category) && row.cards.some((card) => !card.expiresOn) ? (
                       <label className="import-expiration">
                         <span>{t.missingExpirationCount(row.cards.filter((card) => !card.expiresOn).length)}</span>
                         <input type="date" aria-label={`${t.fallbackExpirationDate}: ${getCategoryLabel(row.category)}`} value={importExpirationDates.get(row.category) || ''}
-                          disabled={loadingImportFiles || uploadingImportId !== null}
+                          disabled={loadingImportFiles || uploadingAll}
                           onChange={(event) => {
                             const value = event.target.value;
                             setImportExpirationDates((current) => new Map(current).set(row.category, value));
@@ -1408,25 +1484,40 @@ function App() {
                     ) : '—'}
                   </td>
                   <td>
-                    {row.errorMessage ? (
+                    <div className={`import-progress ${importStatuses.get(row.category)?.state || ''}`} role="status">
+                      {importStatuses.get(row.category)?.state === 'uploading' && <span className="import-spinner" aria-hidden="true" />}
+                      {importStatuses.get(row.category)?.state === 'completed'
+                        ? <span>
+                          {t.uploadCompleted} {t.importAdded(importStatuses.get(row.category).result.inserted)}{' '}
+                          <span className={importStatuses.get(row.category).result.duplicates ? 'import-skipped' : undefined}>{t.importDuplicates(importStatuses.get(row.category).result.duplicates)}</span>{' '}
+                          <span className={importStatuses.get(row.category).result.invalid ? 'import-skipped' : undefined}>{t.importInvalid(importStatuses.get(row.category).result.invalid)}</span>
+                        </span>
+                        : importStatuses.get(row.category)?.state === 'failed'
+                          ? t.importFailed(localizeError(importStatuses.get(row.category).error, language))
+                          : importStatuses.get(row.category)?.state === 'uploading'
+                            ? t.importing
+                            : row.errorMessage ? t.uploadNeedsAttention : t.uploadPending}
+                    </div>
+                    {importStatuses.get(row.category)?.state === 'completed' && importStatuses.get(row.category).result.duplicates > 0 && (
+                      Array.isArray(importStatuses.get(row.category).result.duplicateCards)
+                        && importStatuses.get(row.category).result.duplicateCards.length === importStatuses.get(row.category).result.duplicates
+                        ? <button type="button" className="button button-outline button-small"
+                          onClick={() => {
+                            setDuplicateSearch('');
+                            setDuplicateOffset(0);
+                            setDuplicateReview({ category: row.category, cards: importStatuses.get(row.category).result.duplicateCards });
+                          }}>{t.reviewDuplicates}</button>
+                        : <div className="import-row-error">{t.duplicateReviewUnavailable}</div>
+                    )}
+                    {row.errorMessage && (
                       <button type="button" className="button button-outline button-small"
-                        disabled={loadingImportFiles || uploadingImportId !== null}
+                        disabled={loadingImportFiles || uploadingAll}
                         onClick={() => retryImportBatch(row.category)}>{t.retry}</button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="button button-primary button-small"
-                        disabled={!row.batchNumber || loadingImportFiles || uploadingImportId !== null}
-                        onClick={() => uploadImportRow(row)}
-                      >
-                        <FiUploadCloud />
-                        {uploadingImportId === row.category ? t.importing : t.upload}
-                      </button>
                     )}
                   </td>
                 </tr>
               ))}
-              {!importOrders.length && (
+              {!importOrders.length && !completedImports.size && (
                 <tr><td colSpan="7" className="empty-cell">{t.noImportFiles}</td></tr>
               )}
             </tbody>
@@ -1437,6 +1528,49 @@ function App() {
     </>
   );
 
+  const renderSalesTable = (rows) => (
+    <div className="table-scroll">
+      <table className="data-table">
+        <thead><tr><th>{t.saleFilePrintId}</th><th>{t.company}</th><th>{t.saleSource}</th><th>{t.category}</th><th>{t.date}</th><th>{t.cardCount}</th><th>{t.saleExportFormat}</th><th>{t.action}</th></tr></thead>
+        <tbody>
+          {rows.map((sale) => (
+            <tr key={sale.id} className={selectedSale === sale.id ? 'selected-row' : ''}>
+              <td className="code-cell">{sale.fileNumber}</td><td className="strong">{sale.company}</td><td>{sale.source || '—'}</td>
+              <td>{Array.isArray(sale.categories) ? sale.categories.map(getCategoryLabel).join(', ') || '—' : t.salesCategoryRestart}</td>
+              <td>{sale.saleDate}</td><td>{sale.count}</td>
+              <td>{sale.exportFormat?.toUpperCase() || '—'}</td>
+              <td><button className="button button-small button-outline" onClick={() => openSaleDetails(sale.id)}>{t.viewDetails}</button></td>
+            </tr>
+          ))}
+          {!rows.length && <tr><td colSpan="8" className="empty-cell">{t.noSalesInRange}</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  );
+
+  const renderSalesPagination = (total, offset, size, setPageOffset, setSize, label, sizeLabel) => {
+    const pages = Math.max(1, Math.ceil(total / size));
+    return (
+      <nav className="pagination" aria-label={label}>
+        <span>{t.pageRange(total ? offset + 1 : 0, Math.min(offset + size, total), total)}</span>
+        <div>
+          <label>{sizeLabel}
+            <select value={size} onChange={(event) => { setSize(Number(event.target.value)); setPageOffset(0); }}>
+              {[25, 50, 100].map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </label>
+          <button type="button" className="icon-button" disabled={offset === 0} onClick={() => setPageOffset(Math.max(0, offset - size))} aria-label={t.previousPage}>{direction === 'rtl' ? <FiChevronRight /> : <FiChevronLeft />}</button>
+          <label>{t.page}
+            <select value={Math.floor(offset / size)} disabled={!total} onChange={(event) => setPageOffset(Number(event.target.value) * size)}>
+              {Array.from({ length: pages }, (_, index) => <option key={index} value={index}>{t.pageNumber(index + 1, pages)}</option>)}
+            </select>
+          </label>
+          <button type="button" className="icon-button" disabled={offset + size >= total} onClick={() => setPageOffset(offset + size)} aria-label={t.nextPage}>{direction === 'rtl' ? <FiChevronLeft /> : <FiChevronRight />}</button>
+        </div>
+      </nav>
+    );
+  };
+
   const renderSales = () => (
     <>
       <PageIntro title={t.salesTitle} description={t.salesDescription} eyebrow={t.pageEyebrow} />
@@ -1446,33 +1580,22 @@ function App() {
           <label className="date-filter">{t.from}<input type="date" value={fromDate} onChange={(event) => setSaleDateFilter(setFromDate, event.target.value)} /></label>
           <label className="date-filter">{t.to}<input type="date" value={toDate} onChange={(event) => setSaleDateFilter(setToDate, event.target.value)} /></label>
         </div>
-        <div className="table-scroll">
-          <table className="data-table">
-            <thead><tr><th>{t.saleFilePrintId}</th><th>{t.company}</th><th>{t.saleSource}</th><th>{t.date}</th><th>{t.cardCount}</th><th>{t.saleExportFormat}</th><th>{t.action}</th></tr></thead>
-            <tbody>
-              {sales.map((sale) => (
-                <tr key={sale.id} className={selectedSale === sale.id ? 'selected-row' : ''}>
-                  <td className="code-cell">{sale.fileNumber}</td><td className="strong">{sale.company}</td><td>{sale.source || '—'}</td>
-                  <td>{sale.saleDate}</td><td>{sale.count}</td>
-                  <td>{sale.exportFormat?.toUpperCase() || '—'}</td>
-                  <td><button className="button button-small button-outline" onClick={() => openSaleDetails(sale.id)}>{t.retrievePrint}</button></td>
-                </tr>
-              ))}
-              {!sales.length && <tr><td colSpan="7" className="empty-cell">{t.noSalesInRange}</td></tr>}
-            </tbody>
-          </table>
+        <div className="screen-only">
+          {renderSalesTable(sales.slice(salesPageOffset, salesPageOffset + salesPageSize))}
+          {renderSalesPagination(sales.length, salesPageOffset, salesPageSize, setSalesOffset, setSalesPageSize, t.salesPagination, t.salesPerPage)}
         </div>
+        {preparingPrint && <div className="print-only">{renderSalesTable(sales)}</div>}
       </section>
       {selectedSaleRecord && (
         <section className="panel sale-detail-panel">
           <div className="detail-heading">
-            <div><p className="eyebrow">{t.retrievedSaleFile}</p><h3>{selectedSaleRecord.company} <span>{selectedSaleRecord.fileNumber}</span></h3></div>
+            <div><p className="eyebrow">{t.saleDetails}</p><h3>{selectedSaleRecord.company} <span>{selectedSaleRecord.fileNumber}</span></h3></div>
             <button className="icon-button" onClick={() => setSelectedSale(null)} aria-label={t.close}><FiX /></button>
           </div>
           <p className="detail-meta">{t.saleSource}: {selectedSaleRecord.source || '—'} <span>·</span> {t.date}: {selectedSaleRecord.saleDate} <span>·</span> {t.cards}: {visibleSaleCards.length}</p>
           {saleCategories.length > 1 && (
             <label>{t.saleCategory}
-              <select value={saleCategory} onChange={(event) => setSaleCategory(event.target.value)}>
+              <select value={saleCategory} onChange={(event) => { setSaleCategory(event.target.value); setSaleCardsOffset(0); }}>
                 <option value="">{t.chooseSaleCategory}</option>
                 {saleCategories.map((category) => <option key={category} value={category}>{getCategoryLabel(category)}</option>)}
               </select>
@@ -1487,7 +1610,11 @@ function App() {
             <button className="button button-outline" disabled={printingSale || !visibleSaleCards.length} onClick={() => printSaleCards(selectedSaleRecord, saleCategories.length > 1 ? saleCategory : undefined)}><FiPrinter /> {printingSale ? t.printing : t.printCards}</button>
             <button className="button button-outline" disabled={!visibleSaleCards.length} onClick={() => window.print()}><FiPrinter /> {t.printList}</button>
           </div>
-          {renderCardTable(visibleSaleCards)}
+          <div className="screen-only">
+            {renderCardTable(visibleSaleCards.slice(saleCardsPageOffset, saleCardsPageOffset + saleCardsPageSize))}
+            {renderSalesPagination(visibleSaleCards.length, saleCardsPageOffset, saleCardsPageSize, setSaleCardsOffset, setSaleCardsPageSize, t.saleCardsPagination, t.rowsPerPage)}
+          </div>
+          {preparingPrint && <div className="print-only">{renderCardTable(visibleSaleCards)}</div>}
         </section>
       )}
     </>
@@ -1512,11 +1639,11 @@ function App() {
         {loadingOrders && <div className="loading-bar" aria-label={t.loading} />}
         <div className="table-scroll">
           <table className="data-table">
-            <thead><tr><th>{t.orderNumber}</th><th>{t.supplierCompany}</th><th>{t.category}</th><th>{t.quantity}</th><th>{t.orderDate}</th><th>{t.batch}</th><th>{t.status}</th><th>{t.action}</th></tr></thead>
+            <thead><tr><th scope="col" aria-label={t.rowNumber}>#</th><th>{t.orderNumber}</th><th>{t.supplierCompany}</th><th>{t.category}</th><th>{t.quantity}</th><th>{t.orderDate}</th><th>{t.batch}</th><th>{t.status}</th><th>{t.action}</th></tr></thead>
             <tbody>
-              {orders.map((order) => (
+              {orders.map((order, index) => (
                 <tr key={order.id}>
-                  <td className="code-cell">{order.orderNumber}</td><td className="strong">{order.company || '—'}</td><td>{getCategoryLabel(order.category)}</td><td>{order.quantity}</td>
+                  <td>{index + 1}</td><td className="code-cell">{order.orderNumber}</td><td className="strong">{order.company || '—'}</td><td>{getCategoryLabel(order.category)}</td><td>{order.quantity}</td>
                   <td><bdi>{formatOrderDate(order.orderDate, order.createdAtUtc, t.timePeriods)}</bdi></td>
                   <td className="code-cell">{order.batch || '—'}</td>
                   <td><span className={`status-pill ${order.status}`}>{t.orderStatuses[order.status]}</span></td>
@@ -1530,7 +1657,7 @@ function App() {
                   </div></td>
                 </tr>
               ))}
-              {!orders.length && <tr><td colSpan="8" className="empty-cell">{loadingOrders ? t.loading : t.noOrders}</td></tr>}
+              {!orders.length && <tr><td colSpan="9" className="empty-cell">{loadingOrders ? t.loading : t.noOrders}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -1699,6 +1826,59 @@ function App() {
         </footer>
       </section>
 
+      {resetQueueConfirmation && (
+        <div className="modal-backdrop" role="presentation">
+          <section className="sale-modal" role="dialog" aria-modal="true" aria-labelledby="reset-queue-title">
+            <h2 id="reset-queue-title">{t.resetUploadQueue}</h2>
+            <p>{t.resetUploadQueueConfirmation}</p>
+            <div className="modal-actions">
+              <button type="button" className="button button-outline" onClick={() => setResetQueueConfirmation(false)}>{t.cancel}</button>
+              <button type="button" className="button button-primary" disabled={loadingImportFiles || uploadingAll} onClick={resetImportQueue}>{t.resetUploadQueue}</button>
+            </div>
+          </section>
+        </div>
+      )}
+      {duplicateReview && (
+        <div className="modal-backdrop" role="presentation">
+          <section className="sale-modal duplicate-modal" role="dialog" aria-modal="true" aria-labelledby="duplicate-review-title">
+            <h2 id="duplicate-review-title">{t.reviewDuplicates} — {getCategoryLabel(duplicateReview.category)}</h2>
+            <p>{t.duplicateReviewNote}</p>
+            <label>{t.duplicateReviewSearch}
+              <input autoFocus value={duplicateSearch} onChange={(event) => {
+                setDuplicateSearch(event.target.value);
+                setDuplicateOffset(0);
+              }} />
+            </label>
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead><tr><th>{t.serialNumber}</th><th>{t.cardId}</th><th>{t.category}</th><th>{t.batch}</th><th>{t.supplierCompany}</th><th>{t.status}</th><th>{t.printId}</th></tr></thead>
+                <tbody>
+                  {matchingDuplicates.slice(duplicateOffset, duplicateOffset + 50).map((card, index) => (
+                    <tr key={duplicateOffset + index}>
+                      <td className="code-cell">{card.serial}</td>
+                      <td className="code-cell">{card.cardId}</td>
+                      <td>{getCategoryLabel(card.category)}</td>
+                      <td className="code-cell">{card.batch || '—'}</td>
+                      <td>{card.supplier || '—'}</td>
+                      <td><span className={`status-pill ${card.status}`}>{t[card.status]}</span></td>
+                      <td className="code-cell">{card.printId || '—'}</td>
+                    </tr>
+                  ))}
+                  {!matchingDuplicates.length && <tr><td className="empty-cell" colSpan="7">{t.noMatchingCards}</td></tr>}
+                </tbody>
+              </table>
+            </div>
+            <nav className="pagination" aria-label={t.duplicatePagination}>
+              <span>{t.pageRange(matchingDuplicates.length ? duplicateOffset + 1 : 0, Math.min(duplicateOffset + 50, matchingDuplicates.length), matchingDuplicates.length)}</span>
+              <div>
+                <button type="button" className="button button-outline button-small" disabled={duplicateOffset === 0} onClick={() => setDuplicateOffset(Math.max(0, duplicateOffset - 50))}>{t.previousPage}</button>
+                <button type="button" className="button button-outline button-small" disabled={duplicateOffset + 50 >= matchingDuplicates.length} onClick={() => setDuplicateOffset(duplicateOffset + 50)}>{t.nextPage}</button>
+              </div>
+            </nav>
+            <div className="modal-actions"><button type="button" className="button button-outline" onClick={() => setDuplicateReview(null)}>{t.close}</button></div>
+          </section>
+        </div>
+      )}
       {supplierForm && (
         <div className="modal-backdrop" role="presentation">
           <form className="sale-modal supplier-modal" role="dialog" aria-modal="true" aria-labelledby="supplier-form-title" onSubmit={submitSupplier}>

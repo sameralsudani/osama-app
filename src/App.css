@@ -603,6 +603,16 @@ button:disabled {
   overflow-y: auto;
 }
 
+.sale-modal.duplicate-modal {
+  width: min(1050px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+}
+
+.duplicate-modal .data-table {
+  min-width: 760px;
+}
+
 .supplier-detail-text {
   display: block;
   min-width: 120px;
@@ -723,6 +733,11 @@ button:disabled {
   letter-spacing: 1.2px;
   direction: ltr;
   text-align: right;
+}
+
+.app-shell[dir="rtl"] .eyebrow {
+  direction: rtl;
+  letter-spacing: normal;
 }
 
 .page-intro h2 {
@@ -1091,6 +1106,44 @@ button:disabled {
 
 .import-queue-panel {
   margin-top: 16px;
+}
+
+.import-queue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.import-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.import-progress.completed {
+  color: #21865b;
+}
+
+.import-progress.failed,
+.import-progress .import-skipped {
+  color: #b34e5b;
+}
+
+.import-spinner {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  border: 2px solid #ddd7f3;
+  border-top-color: #745dc4;
+  border-radius: 50%;
+  animation: import-spin 0.8s linear infinite;
+}
+
+@keyframes import-spin {
+  to { transform: rotate(360deg); }
 }
 
 .import-queue-panel .data-table {
@@ -1516,7 +1569,11 @@ button:disabled {
   .import-footer { align-items: flex-start; flex-direction: column; }
 }
 
+.print-only { display: none; }
+
 @media print {
+  .screen-only { display: none !important; }
+  .print-only { display: block; }
   .pin-screen { display: none; }
   .pin-print { display: inline; }
   body { min-width: 0; background: #fff; }

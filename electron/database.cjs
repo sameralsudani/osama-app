@@ -285,6 +285,7 @@ function createDatabase(databasePath) {
     VALUES
       (@serial, @pin, @category, @expiresOn, @batch, @source, @supplier, @orderId, @supplierId)
   `);
+  const findCardIdBySerial = db.prepare('SELECT id FROM cards WHERE serial = ?');
 
   const insertCards = db.transaction((cards, metadata, orderId = null) => {
     const supplier = resolveImportSupplier(metadata);
@@ -292,6 +293,7 @@ function createDatabase(databasePath) {
     let duplicates = 0;
     let invalid = 0;
     const insertedIds = [];
+    const duplicateIds = [];
 
     for (const card of cards) {
       const serial = String(card.serial ?? '').trim();
@@ -317,14 +319,19 @@ function createDatabase(databasePath) {
         inserted += 1;
         insertedIds.push(Number(result.lastInsertRowid));
       }
-      else duplicates += 1;
+      else {
+        const existing = findCardIdBySerial.get(serial);
+        if (!existing) throw new Error('Unable to find the skipped card in inventory.');
+        duplicates += 1;
+        duplicateIds.push(existing.id);
+      }
     }
 
-    return { inserted, duplicates, invalid, insertedIds };
+    return { inserted, duplicates, invalid, insertedIds, duplicateIds };
   });
 
   const importCards = db.transaction((cards, metadata) => {
-    const { insertedIds, ...result } = insertCards(cards, metadata);
+    const { insertedIds, duplicateIds, ...result } = insertCards(cards, metadata);
     const groups = new Map();
     for (const card of getCardsByIds(insertedIds)) {
       const group = groups.get(card.category) || [];
@@ -340,7 +347,16 @@ function createDatabase(databasePath) {
       });
       for (const card of group) attach.run(Number(order.lastInsertRowid), card.id);
     }
-    return result;
+    const existingCards = new Map(getCardsByIds(duplicateIds).map((card) => [card.id, {
+      cardId: card.cardId, serial: card.serial, category: card.category, batch: card.batch,
+      supplier: card.supplier, status: card.status, printId: card.printId,
+    }]));
+    const duplicateCards = duplicateIds.map((id) => {
+      const card = existingCards.get(id);
+      if (!card) throw new Error('Unable to find the skipped card in inventory.');
+      return card;
+    });
+    return { ...result, duplicateCards };
   });
 
   function getOrder(orderId) {
@@ -405,14 +421,14 @@ function createDatabase(databasePath) {
     if (cards.some((card) => String(card?.category ?? '').trim() !== order.category)) {
       throw new Error('Every imported card must match the supplier order category.');
     }
-    const { insertedIds, ...result } = insertCards(cards, {
+    const { inserted, duplicates, invalid } = insertCards(cards, {
       supplierId: order.supplierId, supplier: order.company, batch: order.batch,
     }, orderId);
-    if (result.invalid || result.duplicates || result.inserted !== order.quantity) {
+    if (invalid || duplicates || inserted !== order.quantity) {
       throw new Error('Order import contains invalid or duplicate cards. No cards were imported.');
     }
     db.prepare("UPDATE supplier_orders SET status = 'completed' WHERE id = ?").run(orderId);
-    return { ...result, order: getOrder(orderId) };
+    return { inserted, duplicates, invalid, order: getOrder(orderId) };
   });
 
   function listOrders({ query = '', status = '', supplierId = null } = {}) {
@@ -691,13 +707,18 @@ function createDatabase(databasePath) {
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     return db.prepare(`
       SELECT s.id, s.file_number AS fileNumber, s.company, s.source,
-        s.sale_date AS saleDate, s.export_format AS exportFormat, s.created_at AS createdAt, COUNT(c.card_id) AS count
+        s.sale_date AS saleDate, s.export_format AS exportFormat, s.created_at AS createdAt, COUNT(c.card_id) AS count,
+        json_group_array(DISTINCT inventory.category) FILTER (WHERE inventory.category IS NOT NULL) AS categoriesJson
       FROM sales s
       LEFT JOIN sale_cards c ON c.sale_id = s.id
+      LEFT JOIN cards inventory ON inventory.id = c.card_id
       ${where}
       GROUP BY s.id
       ORDER BY s.sale_date DESC, s.id DESC
-    `).all(params);
+    `).all(params).map(({ categoriesJson, ...sale }) => ({
+      ...sale,
+      categories: JSON.parse(categoriesJson),
+    }));
   }
 
   function getSaleCards(saleId) {

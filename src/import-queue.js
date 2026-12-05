@@ -39,3 +39,19 @@ export function withMissingExpirationDate(cards, expirationDate) {
   }
   return cards.map((card) => card.expiresOn ? card : { ...card, expiresOn: expirationDate });
 }
+
+export async function uploadImportOrders(orders, upload, update) {
+  for (const order of orders) update(order, { state: 'pending' });
+  let succeeded = 0;
+  for (const order of orders) {
+    update(order, { state: 'uploading' });
+    try {
+      const result = await upload(order);
+      succeeded += 1;
+      update(order, { state: 'completed', result });
+    } catch (error) {
+      update(order, { state: 'failed', error });
+    }
+  }
+  return succeeded;
+}

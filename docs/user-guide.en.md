@@ -40,10 +40,13 @@ The dashboard shows total, available, and sold cards; sales for today; inventory
 2. Use **Choose Excel and CSV files** for `.xls`, `.xlsx`, or `.csv` files, and **Choose TXT files** for `.txt` files. You can select multiple files in each section.
    Alternatively, use **Paste card content**, choose the category to apply to every pasted card, paste TXT-style content such as `serial,PIN,expiration date` per line, and choose **Add to upload queue**. Select a supplier before uploading pasted cards. Pasted cards join other queued cards in the same category; use the remove button to remove a pasted entry before upload.
 3. The app groups cards of the same category across all selected files into one queue row. Each row shows its source files, category, quantity, detected expiration dates, and automatically generated batch number in `YYYYMMDD-001` format. If the cards have different dates, each distinct detected date is shown.
-4. Select an active **Supplier** from the managed list, then choose **Upload** for each category you want to import. If any cards lack an expiration date, enter the missing date on that category's queue row; it applies only to cards without a date. Use **Manage suppliers** to add or edit suppliers. Supplier selection remains optional when unknown, except for pasted cards. Each category is a separate order with its own batch number. Removing a file removes its remaining cards from the queue.
-5. Review the result message for each upload. Files that cannot be parsed or do not contain valid cards show an error in the selected-files list. If batch generation fails, use **Retry** on the affected order.
+4. Select an active **Supplier** from the managed list, then choose **Upload all**. If any cards lack an expiration date, enter the missing date on that category's queue row; it applies only to cards without a date. Use **Manage suppliers** to add or edit suppliers. Supplier selection remains optional when unknown, except for pasted cards. Each category is a separate order with its own batch number. Removing a file removes its remaining cards from the queue.
+5. Follow each category's waiting, uploading, completed, or error status. Categories upload sequentially, and an error does not stop the others. Successfully processed categories are removed from the pending queue and are not uploaded again; fix errors and choose **Upload all** again to retry remaining categories. Files that cannot be parsed or do not contain valid cards show an error in the selected-files list. If batch generation fails, use **Retry** on the affected row before retrying the upload. Completed results remain visible until the queue is changed.
+6. To start over, choose **Reset upload queue** and confirm. This clears pending files and cards, completed results, and duplicate review details, but does not delete cards from inventory. Reset is unavailable while files are being prepared or uploaded.
 
 The importer extracts serial number, PIN, category, and expiration date from supported card-file formats. SMS voucher expiry dates in `DD-MM-YYYY` format are converted to `YYYY-MM-DD`; the message timestamp is not used as the expiration date. Serial numbers must contain 10 or 11 digits, PINs 13–18 digits, and a category must be present. Duplicate serial numbers and invalid rows are skipped. Each upload reports inserted, duplicate, and invalid counts.
+
+When a completed category has duplicates, choose **Review duplicates** to see every skipped occurrence and the matching card's inventory details at upload time. Search by serial number or Card ID and use the page controls for longer lists. PINs are not shown. Repeated serials within the selected files also appear in the list. Review results are temporary and disappear when the queue changes or the app restarts. To review an earlier file, re-import it; cards already added since the earlier import will now also count as duplicates.
 
 Known categories are shown by their labels, such as `5000IQD`, throughout the app and in exports. Their internal codes are retained for inventory and filtering. Categories without a known label retain their original name.
 
@@ -64,8 +67,8 @@ The **Suppliers** tab manages card suppliers, separately from the company buying
 Open **Orders** to track supplier receipts separately from customer sales.
 
 1. Choose **Import Cards**, select TXT, CSV, or Excel files, and select the supplier company. Cards are grouped by category across all selected files. A file containing multiple categories is split into separate orders.
-2. Choose **Upload** on a category row. A successful upload automatically creates a **Completed** order containing only newly inserted cards in that category, with the supplier, batch number, and import date. Selecting files alone does not save orders; uploads that insert no cards do not create an order.
-3. Open **Orders** to search and review these orders. New orders show their creation date and 12-hour time in the computer's current time zone. Older orders without a recorded creation time show only their original date. Manual order creation is not available. **Import Cards** on this page takes you back to the upload workflow.
+2. Choose **Upload all**. A successful category upload automatically creates a **Completed** order containing only newly inserted cards in that category, with the supplier, batch number, and import date. Selecting files alone does not save orders; uploads that insert no cards do not create an order.
+3. Open **Orders** to search and review these orders. The first column numbers the displayed rows from 1, independently of the order numbers. New orders show their creation date and 12-hour time in the computer's current time zone. Older orders without a recorded creation time show only their original date. Manual order creation is not available. **Import Cards** on this page takes you back to the upload workflow.
 4. **Export CSV summary** saves the order's number, company, category, quantity, order date, creation timestamp in UTC when available, status, and batch. It does not export PINs, create a sale, or change card status. Cancelling the save dialog changes nothing.
 
 Use **Delete order** to permanently remove an order and all its linked cards after reviewing the count and confirming. Return every currently sold card in the order before deleting it. Deletion also permanently removes those cards from all past sale details, changing sale counts; sale records remain, including records with no cards. Cards belonging to other orders are unaffected. Previously exported files are not changed. Create a backup before deleting. Pending or cancelled orders with no linked cards can also be deleted.
@@ -124,9 +127,12 @@ Review the total and paginated preview, then choose **Return all matching cards*
 ## 6. Retrieve and export a sale file
 
 1. Open **Sales & Printing**.
+   The sales list shows the categories of the cards still linked to each sale; older mixed-category sales can show multiple categories.
 2. Search by company, sale supplier, or file number; optionally set a start and end date.
-3. Select **Retrieve / Print** on a sale row to display its cards.
+3. Select **View details** on a sale row to display its cards.
 4. Choose TXT, CSV, Excel, or PDF. A system dialog lets you choose where to save the export.
+
+The sales list and retrieved cards have independent page controls. Printing or exporting includes all cards in the selected category, not just the current page. Print List also includes all matching sales.
 
 For older sales containing multiple categories, choose a category in the sale details before printing or exporting. Only that category is included; the original sale and Print ID remain unchanged.
 
