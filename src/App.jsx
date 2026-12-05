@@ -65,6 +65,9 @@ function App() {
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatus, setOrderStatus] = useState('');
   const [orderSupplier, setOrderSupplier] = useState('');
+  const [orderOffset, setOrderOffset] = useState(0);
+  const [orderPageSize, setOrderPageSize] = useState(25);
+  const orderPageOffset = Math.min(orderOffset, Math.max(0, Math.ceil(orders.length / orderPageSize) - 1) * orderPageSize);
   const [loadingOrders, setLoadingOrders] = useState(false);
   const ordersRequest = useRef(0);
   const [orderAction, setOrderAction] = useState(null);
@@ -75,6 +78,13 @@ function App() {
   const [suppliers, setSuppliers] = useState([]);
   const [supplierSearch, setSupplierSearch] = useState('');
   const [supplierStatus, setSupplierStatus] = useState('');
+  const [supplierOffset, setSupplierOffset] = useState(0);
+  const [supplierPageSize, setSupplierPageSize] = useState(25);
+  const matchingSuppliers = useMemo(() => suppliers.filter((supplier) =>
+    supplier.name.toLocaleLowerCase().includes(supplierSearch.trim().toLocaleLowerCase()) &&
+    (!supplierStatus || supplier.active === (supplierStatus === 'active'))),
+  [suppliers, supplierSearch, supplierStatus]);
+  const supplierPageOffset = Math.min(supplierOffset, Math.max(0, Math.ceil(matchingSuppliers.length / supplierPageSize) - 1) * supplierPageSize);
   const [loadingSuppliers, setLoadingSuppliers] = useState(false);
   const suppliersRequest = useRef(0);
   const [supplierForm, setSupplierForm] = useState(null);
@@ -272,6 +282,14 @@ function App() {
   useEffect(() => {
     setSalesOffset(0);
   }, [salesSearch, fromDate, toDate]);
+
+  useEffect(() => {
+    setOrderOffset(orderPageOffset);
+  }, [orderPageOffset]);
+
+  useEffect(() => {
+    setSupplierOffset(supplierPageOffset);
+  }, [supplierPageOffset]);
 
   useEffect(() => {
     const beforePrint = () => flushSync(() => setPreparingPrint(true));
@@ -1548,7 +1566,7 @@ function App() {
     </div>
   );
 
-  const renderSalesPagination = (total, offset, size, setPageOffset, setSize, label, sizeLabel) => {
+  const renderListPagination = (total, offset, size, setPageOffset, setSize, label, sizeLabel) => {
     const pages = Math.max(1, Math.ceil(total / size));
     return (
       <nav className="pagination" aria-label={label}>
@@ -1582,7 +1600,7 @@ function App() {
         </div>
         <div className="screen-only">
           {renderSalesTable(sales.slice(salesPageOffset, salesPageOffset + salesPageSize))}
-          {renderSalesPagination(sales.length, salesPageOffset, salesPageSize, setSalesOffset, setSalesPageSize, t.salesPagination, t.salesPerPage)}
+          {renderListPagination(sales.length, salesPageOffset, salesPageSize, setSalesOffset, setSalesPageSize, t.salesPagination, t.salesPerPage)}
         </div>
         {preparingPrint && <div className="print-only">{renderSalesTable(sales)}</div>}
       </section>
@@ -1612,7 +1630,7 @@ function App() {
           </div>
           <div className="screen-only">
             {renderCardTable(visibleSaleCards.slice(saleCardsPageOffset, saleCardsPageOffset + saleCardsPageSize))}
-            {renderSalesPagination(visibleSaleCards.length, saleCardsPageOffset, saleCardsPageSize, setSaleCardsOffset, setSaleCardsPageSize, t.saleCardsPagination, t.rowsPerPage)}
+            {renderListPagination(visibleSaleCards.length, saleCardsPageOffset, saleCardsPageSize, setSaleCardsOffset, setSaleCardsPageSize, t.saleCardsPagination, t.rowsPerPage)}
           </div>
           {preparingPrint && <div className="print-only">{renderCardTable(visibleSaleCards)}</div>}
         </section>
@@ -1623,14 +1641,14 @@ function App() {
   const renderOrders = () => (
     <>
       <PageIntro title={t.ordersTitle} description={t.ordersDescription} eyebrow={t.pageEyebrow} />
-      <section className="panel">
+      <section className="panel orders-panel">
         <div className="filter-row">
-          <label className="search-field inventory-search"><FiSearch /><input value={orderSearch} onChange={(event) => setOrderSearch(event.target.value)} placeholder={t.orderSearch} /></label>
-          <select aria-label={t.status} value={orderStatus} onChange={(event) => setOrderStatus(event.target.value)}>
+          <label className="search-field inventory-search"><FiSearch /><input value={orderSearch} onChange={(event) => { setOrderSearch(event.target.value); setOrderOffset(0); }} placeholder={t.orderSearch} /></label>
+          <select aria-label={t.status} value={orderStatus} onChange={(event) => { setOrderStatus(event.target.value); setOrderOffset(0); }}>
             <option value="">{t.allStatuses}</option>
             {['pending', 'completed', 'cancelled'].map((status) => <option key={status} value={status}>{t.orderStatuses[status]}</option>)}
           </select>
-          <select aria-label={t.supplierCompany} value={orderSupplier} onChange={(event) => setOrderSupplier(event.target.value)}>
+          <select aria-label={t.supplierCompany} value={orderSupplier} onChange={(event) => { setOrderSupplier(event.target.value); setOrderOffset(0); }}>
             <option value="">{t.allSuppliers}</option>
             {suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}{supplier.active ? '' : ` (${t.supplierInactive})`}</option>)}
           </select>
@@ -1641,9 +1659,9 @@ function App() {
           <table className="data-table">
             <thead><tr><th scope="col" aria-label={t.rowNumber}>#</th><th>{t.orderNumber}</th><th>{t.supplierCompany}</th><th>{t.category}</th><th>{t.quantity}</th><th>{t.orderDate}</th><th>{t.batch}</th><th>{t.status}</th><th>{t.action}</th></tr></thead>
             <tbody>
-              {orders.map((order, index) => (
+              {(preparingPrint ? orders : orders.slice(orderPageOffset, orderPageOffset + orderPageSize)).map((order, index) => (
                 <tr key={order.id}>
-                  <td>{index + 1}</td><td className="code-cell">{order.orderNumber}</td><td className="strong">{order.company || '—'}</td><td>{getCategoryLabel(order.category)}</td><td>{order.quantity}</td>
+                  <td>{(preparingPrint ? 0 : orderPageOffset) + index + 1}</td><td className="code-cell">{order.orderNumber}</td><td className="strong">{order.company || '—'}</td><td>{getCategoryLabel(order.category)}</td><td>{order.quantity}</td>
                   <td><bdi>{formatOrderDate(order.orderDate, order.createdAtUtc, t.timePeriods)}</bdi></td>
                   <td className="code-cell">{order.batch || '—'}</td>
                   <td><span className={`status-pill ${order.status}`}>{t.orderStatuses[order.status]}</span></td>
@@ -1661,21 +1679,22 @@ function App() {
             </tbody>
           </table>
         </div>
+        {renderListPagination(orders.length, orderPageOffset, orderPageSize, setOrderOffset, setOrderPageSize, t.ordersPagination, t.ordersPerPage)}
       </section>
     </>
   );
 
   const renderSuppliers = () => {
-    const matching = suppliers.filter((supplier) =>
-      supplier.name.toLocaleLowerCase().includes(supplierSearch.trim().toLocaleLowerCase()) &&
-      (!supplierStatus || supplier.active === (supplierStatus === 'active')));
+    const displayedSuppliers = preparingPrint
+      ? matchingSuppliers
+      : matchingSuppliers.slice(supplierPageOffset, supplierPageOffset + supplierPageSize);
     return (
       <>
         <PageIntro title={t.suppliersTitle} description={t.suppliersDescription} eyebrow={t.pageEyebrow} />
         <section className="panel">
           <div className="filter-row">
-            <label className="search-field inventory-search"><FiSearch /><input placeholder={t.supplierSearch} value={supplierSearch} onChange={(event) => setSupplierSearch(event.target.value)} /></label>
-            <select aria-label={t.status} value={supplierStatus} onChange={(event) => setSupplierStatus(event.target.value)}>
+            <label className="search-field inventory-search"><FiSearch /><input placeholder={t.supplierSearch} value={supplierSearch} onChange={(event) => { setSupplierSearch(event.target.value); setSupplierOffset(0); }} /></label>
+            <select aria-label={t.status} value={supplierStatus} onChange={(event) => { setSupplierStatus(event.target.value); setSupplierOffset(0); }}>
               <option value="">{t.allStatuses}</option><option value="active">{t.supplierActive}</option><option value="inactive">{t.supplierInactive}</option>
             </select>
             <button className="button button-primary" disabled={savingSupplier} onClick={() => openSupplierForm()}>{t.addSupplier}</button>
@@ -1685,7 +1704,7 @@ function App() {
             <table className="data-table">
               <thead><tr><th>{t.supplierName}</th><th>{t.supplierContact}</th><th>{t.supplierNotes}</th><th>{t.status}</th><th>{t.navOrders}</th><th>{t.totalCards}</th><th>{t.availableCards}</th><th>{t.soldCards}</th><th>{t.action}</th></tr></thead>
               <tbody>
-                {matching.map((supplier) => (
+                {displayedSuppliers.map((supplier) => (
                   <tr key={supplier.id}>
                     <td className="strong">{supplier.name}</td>
                     <td><span className="supplier-detail-text">{supplier.contact || '—'}</span></td>
@@ -1694,15 +1713,16 @@ function App() {
                     <td>{supplier.orderCount}</td><td>{supplier.totalCards}</td><td>{supplier.availableCards}</td><td>{supplier.soldCards}</td>
                     <td><div className="order-actions">
                       <button className="button button-small button-outline" disabled={savingSupplier} onClick={() => openSupplierForm(supplier)}>{t.editSupplier}</button>
-                      <button className="button button-small button-outline" onClick={() => { setOrderSearch(''); setOrderStatus(''); setOrderSupplier(String(supplier.id)); setActivePage('orders'); }}>{t.viewSupplierOrders}</button>
+                      <button className="button button-small button-outline" onClick={() => { setOrderSearch(''); setOrderStatus(''); setOrderSupplier(String(supplier.id)); setOrderOffset(0); setActivePage('orders'); }}>{t.viewSupplierOrders}</button>
                       <button className="button button-small button-outline" disabled={savingSupplier} onClick={() => { setSupplierError(''); setSupplierToToggle(supplier); }}>{supplier.active ? t.deactivateSupplier : t.reactivateSupplier}</button>
                     </div></td>
                   </tr>
                 ))}
-                {!matching.length && <tr><td colSpan="9" className="empty-cell">{loadingSuppliers ? t.loading : t.noSuppliers}</td></tr>}
+                {!matchingSuppliers.length && <tr><td colSpan="9" className="empty-cell">{loadingSuppliers ? t.loading : t.noSuppliers}</td></tr>}
               </tbody>
             </table>
           </div>
+          {renderListPagination(matchingSuppliers.length, supplierPageOffset, supplierPageSize, setSupplierOffset, setSupplierPageSize, t.suppliersPagination, t.suppliersPerPage)}
         </section>
       </>
     );
@@ -1796,7 +1816,7 @@ function App() {
           </div>
         </header>
 
-        <div className={`page-content${activePage === 'inventory' || isBulkReturn ? ' inventory-page' : ''}`}>
+        <div className={`page-content${activePage === 'inventory' || isBulkReturn ? ' inventory-page' : ''}${activePage === 'orders' ? ' orders-page' : ''}`}>
           {automaticBackup && <div className={`notice automatic-backup-notice ${automaticBackup.error || automaticBackup.restartRequired ? 'error' : automaticBackup.directory ? 'success' : 'warning'}`} role="status">
             <span>{automaticBackup.restartRequired ? t.backupRestart
               : automaticBackup.error ? t.automaticBackupFailed(automaticBackup.error)

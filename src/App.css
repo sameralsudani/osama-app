@@ -301,7 +301,8 @@ button:disabled {
   font-size: 11px;
 }
 
-.page-content.inventory-page {
+.page-content.inventory-page,
+.page-content.orders-page {
   padding-bottom: 0;
 }
 
@@ -914,11 +915,13 @@ button:disabled {
   height: 32px;
 }
 
-.inventory-panel {
+.inventory-panel,
+.orders-panel {
   overflow: visible;
 }
 
-.inventory-panel > .pagination:last-child {
+.inventory-panel > .pagination:last-child,
+.orders-panel > .pagination:last-child {
   position: sticky;
   bottom: 0;
   z-index: 2;
