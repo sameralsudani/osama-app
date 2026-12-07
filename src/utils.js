@@ -3,6 +3,11 @@
 import * as XLSX from 'xlsx';
 import categoryTags from '../electron/assets/category-tags.json' with { type: 'json' };
 
+export const today = () => {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+};
+
 export const formatLocalDateTime = (timestamp, periods = { am: 'AM', pm: 'PM' }) => {
   const date = new Date(timestamp);
   if (!Number.isFinite(date.getTime())) throw new Error('Invalid order creation time.');
@@ -1613,8 +1618,54 @@ export const parseUploadedSheet = (sheet) => {
   };
 };
 
+const normalizeDayFirstDate = (value) => {
+  const match = String(value || '').trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!match) return '';
+
+  const [, day, month, year] = match;
+  const isoDate = `${year}-${month}-${day}`;
+  const date = new Date(`${isoDate}T00:00:00Z`);
+  return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== isoDate
+    ? ''
+    : isoDate;
+};
+
+const parseMetadataTxtRows = (rows, selectedCategory) => {
+  const [metadata, ...cardRows] = rows;
+  const metadataCategory = normalizeVoucherCategory(metadata?.[2]);
+  const isMetadataRow = metadata?.length === 5 &&
+    [0, 1, 3, 4].every((index) => /^\d+$/.test(metadata[index] || '')) &&
+    metadataCategory;
+  const hasCardRows = cardRows.some((row) =>
+    row.length === 3 &&
+    /^\d{10,11}$/.test(row[0] || '') &&
+    /^\d{13,18}$/.test(row[1] || '')
+  );
+
+  if (!isMetadataRow || !hasCardRows) return null;
+
+  const parsedRows = [];
+  let pinLength = null;
+  for (const row of cardRows) {
+    const [serial, pin, rawExpirationDate] = row;
+    if (row.length !== 3 || !/^\d{10,11}$/.test(serial) || !/^\d{13,18}$/.test(pin)) {
+      continue;
+    }
+
+    const expirationDate = /^\d{4}-\d{2}-\d{2}$/.test(rawExpirationDate)
+      ? rawExpirationDate
+      : normalizeDayFirstDate(rawExpirationDate);
+    parsedRows.push(`${serial},${pin},${expirationDate},${selectedCategory || metadataCategory}`);
+    pinLength = Math.max(pinLength || 0, pin.length);
+  }
+
+  return parsedRows.length
+    ? { rows: [...new Set(parsedRows)], pinLength }
+    : null;
+};
+
 export const parseUploadedTextFile = (text, fileName = '', selectedCategory = '') => {
-  const content = String(text || '');
+  const content = String(text || '').replace(/^\uFEFF/, '');
   const rows = fileName.toLowerCase().endsWith('.csv')
     ? (() => {
         const workbook = XLSX.read(content, { type: 'string', raw: true });
@@ -1630,6 +1681,9 @@ export const parseUploadedTextFile = (text, fileName = '', selectedCategory = ''
           ? line.split(',').map((value) => value.trim())
           : [line]
       );
+
+  const metadataRows = parseMetadataTxtRows(rows, selectedCategory);
+  if (metadataRows) return metadataRows;
 
   const candidateEntries = [];
 

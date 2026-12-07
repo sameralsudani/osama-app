@@ -1,35 +1,38 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
   FiArchive,
   FiBarChart2,
-  FiCheck,
-  FiChevronLeft,
-  FiChevronRight,
   FiCommand,
   FiDownload,
   FiFileText,
   FiHome,
-  FiPrinter,
   FiSearch,
   FiShoppingBag,
-  FiTrash2,
   FiTruck,
   FiUploadCloud,
   FiRotateCcw,
   FiX,
 } from 'react-icons/fi';
 import * as XLSX from 'xlsx';
-import categoryTags from '../electron/assets/category-tags.json';
 import { getNextLanguage, localizeError, messages } from './i18n.js';
-import { getImportOrders, removeUploadedCategory, uploadImportOrders, withMissingExpirationDate } from './import-queue.js';
-import { cardExportRows, filePart, formatCardTxt, formatOrderDate, getCategoryLabel, hasSingleCardCategory, maskPin, parseUploadedSheet, parseUploadedTextFile, pdfFileName, txtFileName } from './utils.js';
+import { withMissingExpirationDate } from './import-queue.js';
+import { cardExportRows, filePart, formatCardTxt, getCategoryLabel, hasSingleCardCategory, parseUploadedSheet, parseUploadedTextFile, pdfFileName, today, txtFileName } from './utils.js';
+import BulkReturnScreen from './screens/BulkReturnScreen.jsx';
+import BulkSaleScreen from './screens/BulkSaleScreen.jsx';
+import CopyableIdentifier from './components/CopyableIdentifier.jsx';
+import DashboardScreen from './screens/DashboardScreen.jsx';
+import ImportDialogs from './components/ImportDialogs.jsx';
+import ImportScreen from './screens/ImportScreen.jsx';
+import InventoryPagination from './components/InventoryPagination.jsx';
+import InventoryScreen from './screens/InventoryScreen.jsx';
+import OrderPreview from './components/OrderPreview.jsx';
+import OrdersScreen from './screens/OrdersScreen.jsx';
+import ReportsScreen from './screens/ReportsScreen.jsx';
+import SalesScreen from './screens/SalesScreen.jsx';
+import SuppliersScreen from './screens/SuppliersScreen.jsx';
+import useImportQueue from './components/useImportQueue.js';
 import './App.css';
-
-const today = () => {
-  const date = new Date();
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-};
 
 const navigation = [
   { id: 'home', icon: FiHome },
@@ -50,48 +53,6 @@ const encodeBase64 = (value) => {
   bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
   return btoa(binary);
 };
-
-function CopyableIdentifier({ value, label, className, t, onCopy }) {
-  const [copied, setCopied] = useState(null);
-  const popupRef = useRef(null);
-
-  useEffect(() => {
-    if (!copied) return undefined;
-    const timeout = setTimeout(() => setCopied(null), 3000);
-    return () => clearTimeout(timeout);
-  }, [copied]);
-
-  useLayoutEffect(() => {
-    if (!copied) return;
-    const popup = popupRef.current;
-    popup.style.bottom = '';
-    popup.style.top = '';
-    popup.style.left = '';
-    const table = popup.closest('.table-scroll').getBoundingClientRect();
-    const content = popup.closest('.page-content')?.getBoundingClientRect();
-    const bounds = {
-      left: Math.max(0, table.left, content?.left ?? 0),
-      right: Math.min(window.innerWidth, table.right, content?.right ?? window.innerWidth),
-      top: Math.max(0, table.top, content?.top ?? 0),
-    };
-    const rect = popup.getBoundingClientRect();
-    if (rect.top < bounds.top) {
-      popup.style.bottom = 'auto';
-      popup.style.top = 'calc(100% + 5px)';
-    }
-    const offset = Math.max(0, bounds.left - rect.left) - Math.max(0, rect.right - bounds.right);
-    if (offset) popup.style.left = `calc(50% + ${offset}px)`;
-  }, [copied]);
-
-  return (
-    <span className="copyable-identifier">
-      <button type="button" className={`copy-identifier ${className}`} dir="ltr"
-        title={t.copyIdentifier(label)} aria-label={`${t.copyIdentifier(label)}: ${value}`}
-        onClick={async () => { setCopied(null); if (await onCopy(value)) setCopied({}); }}>{value}</button>
-      <span ref={popupRef} className="copy-confirmation" role="status" aria-live="polite" dir="auto">{copied && t.identifierCopied}</span>
-    </span>
-  );
-}
 
 function App() {
   const [language, setLanguage] = useState('ar');
@@ -118,6 +79,8 @@ function App() {
   const [orderFiles, setOrderFiles] = useState([]);
   const [orderExpirationDate, setOrderExpirationDate] = useState('');
   const [savingOrder, setSavingOrder] = useState(false);
+  const [previewOrder, setPreviewOrder] = useState(null);
+  const [previewOrderPageSize, setPreviewOrderPageSize] = useState(25);
   const [suppliers, setSuppliers] = useState([]);
   const [supplierSearch, setSupplierSearch] = useState('');
   const [supplierStatus, setSupplierStatus] = useState('');
@@ -155,31 +118,9 @@ function App() {
   const [resetting, setResetting] = useState(false);
   const [automaticBackup, setAutomaticBackup] = useState(null);
   const [configuringBackup, setConfiguringBackup] = useState(false);
-  const [loadingImportFiles, setLoadingImportFiles] = useState(false);
-  const [uploadingAll, setUploadingAll] = useState(false);
-  const uploadingAllRef = useRef(false);
-  const [importStatuses, setImportStatuses] = useState(() => new Map());
-  const [completedImports, setCompletedImports] = useState(() => new Map());
-  const [resetQueueConfirmation, setResetQueueConfirmation] = useState(false);
-  const [duplicateReview, setDuplicateReview] = useState(null);
-  const [duplicateSearch, setDuplicateSearch] = useState('');
-  const [duplicateOffset, setDuplicateOffset] = useState(0);
   const [notice, setNotice] = useState(null);
   const [copyNotice, setCopyNotice] = useState(null);
-  const [importRows, setImportRows] = useState([]);
-  const [importBatches, setImportBatches] = useState(() => new Map());
-  const [importExpirationDates, setImportExpirationDates] = useState(() => new Map());
   const [importMetadata, setImportMetadata] = useState({ supplierId: '' });
-  const [pastedText, setPastedText] = useState('');
-  const [pasteCategory, setPasteCategory] = useState('');
-  const nextImportRowId = useRef(0);
-  const importOrders = useMemo(() => getImportOrders(importRows, importBatches), [importRows, importBatches]);
-  const matchingDuplicates = useMemo(() => {
-    if (!duplicateReview) return [];
-    const query = duplicateSearch.trim().toLowerCase();
-    return duplicateReview.cards.filter((card) =>
-      card.serial.toLowerCase().includes(query) || card.cardId.toLowerCase().includes(query));
-  }, [duplicateReview, duplicateSearch]);
   const [saleDialogOpen, setSaleDialogOpen] = useState(false);
   const [saleForm, setSaleForm] = useState({ company: '', source: '', saleDate: today() });
   const [pendingSaleExport, setPendingSaleExport] = useState(null);
@@ -188,7 +129,7 @@ function App() {
   const [saleCategory, setSaleCategory] = useState('');
   const [savingSale, setSavingSale] = useState(false);
   const [printingSale, setPrintingSale] = useState(false);
-  const [bulkSaleForm, setBulkSaleForm] = useState({ category: '', quantity: '', company: '', source: '', saleDate: today(), exportFormat: 'pdf' });
+  const [bulkSaleForm, setBulkSaleForm] = useState({ category: '', quantity: '', company: '', source: '', saleDate: today(), exportFormat: 'txt' });
   const [savingBulkSale, setSavingBulkSale] = useState(false);
   const [returningCard, setReturningCard] = useState(null);
   const [savingReturn, setSavingReturn] = useState(false);
@@ -394,16 +335,6 @@ function App() {
     return () => { active = false; unsubscribe(); };
   }, []);
 
-  const reportByCompany = useMemo(() => {
-    const groups = new Map();
-    sales.forEach((sale) => {
-      const entry = groups.get(sale.company) || { company: sale.company, transactions: 0, cards: 0 };
-      entry.transactions += 1;
-      entry.cards += sale.count;
-      groups.set(sale.company, entry);
-    });
-    return [...groups.values()].sort((a, b) => b.cards - a.cards);
-  }, [sales]);
   const selectedSaleRecord = useMemo(
     () => sales.find((sale) => sale.id === selectedSale),
     [sales, selectedSale]
@@ -517,186 +448,14 @@ function App() {
     });
   };
 
-  const reserveImportBatch = async () => {
-    try {
-      const batchNumber = await window.cardApp.reserveBatchNumber();
-      if (!batchNumber) throw new Error('No batch number was returned.');
-      return { batchNumber };
-    } catch (error) {
-      console.error('Unable to generate card batch number', error);
-      return { errorMessage: t.batchGenerationFailed(localizeError(error, language)) };
-    }
-  };
-
-  const addImportFiles = async (event, kind) => {
-    const files = Array.from(event.currentTarget.files || []);
-    event.currentTarget.value = '';
-    if (!files.length || !window.cardApp || uploadingAllRef.current) return;
-
-    setCompletedImports(new Map());
-    setImportStatuses(new Map());
-    setLoadingImportFiles(true);
-    setNotice(null);
-    const newRows = [];
-    const batches = new Map(importBatches);
-    for (const file of files) {
-      let cards = [];
-      let errorMessage = '';
-
-      try {
-        cards = await parseFile(file);
-        if (!cards.length) errorMessage = t.noValidCardsInFile(file.name);
-        else if (cards.some((card) => !card.category)) {
-          cards = [];
-          errorMessage = t.missingFileCategory;
-        }
-      } catch (error) {
-        errorMessage = error.message === 'Unsupported file format.'
-          ? t.unsupportedFile
-          : localizeError(error, language);
-      }
-
-      for (const category of new Set(cards.map((card) => card.category))) {
-        if (!batches.has(category)) batches.set(category, await reserveImportBatch());
-      }
-
-      newRows.push({
-        id: ++nextImportRowId.current,
-        file,
-        kind,
-        cards,
-        errorMessage,
-      });
-    }
-
-    setImportRows((current) => [...current, ...newRows]);
-    setImportBatches(batches);
-    setLoadingImportFiles(false);
-  };
-
-  const retryImportBatch = async (category) => {
-    if (uploadingAllRef.current) return;
-    setLoadingImportFiles(true);
-    const batch = await reserveImportBatch();
-    setImportBatches((current) => new Map(current).set(category, batch));
-    setImportStatuses((current) => {
-      const next = new Map(current);
-      next.delete(category);
-      return next;
-    });
-    setLoadingImportFiles(false);
-  };
-
-  const addPastedContent = async (event) => {
-    event.preventDefault();
-    if (loadingImportFiles || uploadingAllRef.current || !window.cardApp) return;
-    if (!pastedText.trim() || !pasteCategory) {
-      flash('error', t.pasteContentRequired);
-      return;
-    }
-
-    setLoadingImportFiles(true);
-    setNotice(null);
-    try {
-      const { rows } = parseUploadedTextFile(pastedText, '', pasteCategory);
-      if (!rows.length) {
-        flash('error', t.noValidPastedCards);
-        return;
-      }
-      const cards = rows.map((row) => {
-        const [serial, pin, expiresOn, category] = row.split(',');
-        return { serial, pin, expiresOn, category };
-      });
-      const batches = new Map(importBatches);
-      if (!batches.has(pasteCategory)) batches.set(pasteCategory, await reserveImportBatch());
-      setCompletedImports(new Map());
-      setImportStatuses(new Map());
-      setImportRows((current) => [...current, {
-        id: ++nextImportRowId.current,
-        file: { name: t.pastedContent },
-        kind: 'paste',
-        cards,
-        errorMessage: '',
-      }]);
-      setImportBatches(batches);
-      setPastedText('');
-      flash('warning', t.pastedCardsPrepared(cards.length));
-    } catch (error) {
-      console.error('Unable to prepare pasted cards', error);
-      flash('error', t.importFailed(localizeError(error, language)));
-    } finally {
-      setLoadingImportFiles(false);
-    }
-  };
-
-  const uploadAllImports = async () => {
-    if (!importOrders.length || !window.cardApp || uploadingAllRef.current || loadingImportFiles) return;
-    uploadingAllRef.current = true;
-    setUploadingAll(true);
-    setNotice(null);
-    try {
-      const succeeded = await uploadImportOrders(importOrders, async (row) => {
-        if (row.errorMessage) throw new Error(row.errorMessage);
-        if (!row.batchNumber) throw new Error(t.batchMissing);
-        if (row.hasPastedContent && !importMetadata.supplierId) throw new Error(t.pasteSupplierRequired);
-        if (typeof window.cardApp.listSuppliers !== 'function') throw new Error(t.suppliersRestart);
-        const cards = withMissingExpirationDate(row.cards, importExpirationDates.get(row.category) || '');
-        const result = await window.cardApp.importCards(cards, {
-          ...importMetadata,
-          supplierId: importMetadata.supplierId ? Number(importMetadata.supplierId) : null,
-          batch: row.batchNumber,
-        });
-        setCompletedImports((current) => new Map(current).set(row.category, row));
-        setImportRows((current) => removeUploadedCategory(current, row.category));
-        setImportBatches((current) => {
-          const next = new Map(current);
-          next.delete(row.category);
-          return next;
-        });
-        setImportExpirationDates((current) => {
-          const next = new Map(current);
-          next.delete(row.category);
-          return next;
-        });
-        return result;
-      }, (row, status) => {
-        if (status.state === 'failed') console.error(`Unable to import category ${row.category}`, status.error);
-        setImportStatuses((current) => new Map(current).set(row.category, status));
-      });
-      if (succeeded) {
-        setSelectedIds([]);
-        setOffset(0);
-        await loadData();
-      }
-    } finally {
-      uploadingAllRef.current = false;
-      setUploadingAll(false);
-    }
-  };
-
-  const removeImportRow = (rowId) => {
-    if (uploadingAllRef.current || loadingImportFiles) return;
-    const remaining = importRows.filter((row) => row.id !== rowId);
-    const categories = new Set(remaining.flatMap((row) => row.cards.map((card) => card.category)));
-    setImportRows(remaining);
-    setImportBatches((current) => new Map([...current].filter(([category]) => categories.has(category))));
-    setImportExpirationDates((current) => new Map([...current].filter(([category]) => categories.has(category))));
-    setCompletedImports(new Map());
-    setImportStatuses(new Map());
-  };
-
-  const resetImportQueue = () => {
-    if (uploadingAllRef.current || loadingImportFiles) return;
-    setImportRows([]);
-    setImportBatches(new Map());
-    setImportExpirationDates(new Map());
-    setImportStatuses(new Map());
-    setCompletedImports(new Map());
-    setDuplicateReview(null);
-    setDuplicateSearch('');
-    setDuplicateOffset(0);
-    setResetQueueConfirmation(false);
-  };
+  const importQueue = useImportQueue({
+    t, language, importMetadata, parseFile, setNotice,
+    onUploaded: async () => {
+      setSelectedIds([]);
+      setOffset(0);
+      await loadData();
+    },
+  });
 
   const confirmOrderAction = async (event) => {
     event.preventDefault();
@@ -758,6 +517,11 @@ function App() {
     setOrderExpirationDate('');
     setOrderActionError('');
     setOrderAction({ order, kind });
+  };
+
+  const handleOrderCardDeleted = async (cardId) => {
+    setSelectedIds((ids) => ids.filter((id) => id !== cardId));
+    await Promise.all([loadOrders(), loadData(), loadSuppliers()]);
   };
 
   const openSupplierForm = (supplier = null) => {
@@ -951,13 +715,6 @@ function App() {
     }
   };
 
-  const toggleCardIds = (ids, setSelection) => {
-    if (!ids.length) return;
-    setSelection((current) => ids.every((id) => current.includes(id))
-      ? current.filter((id) => !ids.includes(id))
-      : [...new Set([...current, ...ids])]);
-  };
-
   const submitSale = async (event) => {
     event.preventDefault();
     if (savingSale) return;
@@ -1072,197 +829,17 @@ function App() {
     }
   };
 
-  const renderCardTable = (rows, selectable = false, returnMode = false) => {
-    const selection = returnMode ? returnIds : selectedIds;
-    const setSelection = returnMode ? setReturnIds : setSelectedIds;
-    const selectableStatus = returnMode ? 'sold' : 'available';
-    const visibleIds = rows.filter((card) => card.status === selectableStatus).map((card) => card.id);
-    const showActions = selectable && !returnMode;
-    return (
-    <div className="table-scroll">
-      <table className="data-table">
-        <thead>
-          <tr>
-            {selectable && (
-              <th className="checkbox-column">
-                <input
-                  type="checkbox"
-                  aria-label={returnMode ? t.selectAllSold : t.selectAllAvailable}
-                  checked={visibleIds.length > 0 && visibleIds.every((id) => selection.includes(id))}
-                  disabled={returnMode && (loading || savingBulkReturn)}
-                  onChange={() => toggleCardIds(visibleIds, setSelection)}
-                />
-              </th>
-            )}
-            <th>{t.cardId}</th><th>{t.serialNumber}</th><th>{t.pin}</th>
-            <th>{t.category}</th><th>{t.batch}</th><th>{t.supplierCompany}</th><th>{t.status}</th><th>{t.printId}</th>
-            {showActions && <th>{t.action}</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((card) => (
-            <tr key={card.id}>
-              {selectable && (
-                <td className="checkbox-column">
-                  <input
-                    type="checkbox"
-                    aria-label={t.selectCard(card.cardId)}
-                    checked={selection.includes(card.id)}
-                    disabled={card.status !== selectableStatus || (returnMode && (loading || savingBulkReturn))}
-                    onChange={() => toggleCardIds([card.id], setSelection)}
-                  />
-                </td>
-              )}
-              <td>{renderIdentifier(card.cardId, t.cardId, 'card-id')}</td>
-              <td className="code-cell">{renderIdentifier(card.serial, t.serialNumber)}</td>
-              <td className="code-cell">
-                <span className="pin-screen">{maskPin(card.pin)}</span>
-                <span className="pin-print" aria-hidden="true">{card.pin}</span>
-              </td>
-              <td><span className="category-chip">{getCategoryLabel(card.category)}</span></td>
-              <td>{renderIdentifier(card.batch, t.batch)}</td>
-              <td>{card.supplier || '—'}</td>
-              <td><span className={`status-pill ${card.status}`}>{t[card.status]}</span></td>
-              <td className="code-cell">{renderIdentifier(card.printId, t.printId)}</td>
-              {showActions && <td>{card.status === 'sold' && (
-                <button className="button button-outline button-small" onClick={() => setReturningCard(card)}>{t.returnToInventory}</button>
-              )}</td>}
-            </tr>
-          ))}
-          {!rows.length && (
-            <tr><td className="empty-cell" colSpan={8 + Number(selectable) + Number(showActions)}>{t.noMatchingCards}</td></tr>
-          )}
-        </tbody>
-      </table>
-    </div>
-    );
-  };
-
   const changeCardOffset = (value) => {
     if (isBulkReturn) setReturnFilters((current) => ({ ...current, offset: value }));
     else setOffset(value);
   };
 
-  const renderPagination = () => (
-    <nav className="pagination" aria-label={t.inventoryPagination}>
-      <span>{t.pageRange(totalCards ? cardOffset + 1 : 0, Math.min(cardOffset + cardPageSize, totalCards), totalCards)}</span>
-      <div>
-        <label>{t.rowsPerPage}
-          <select aria-label={t.rowsPerPage} value={cardPageSize} disabled={loading || savingBulkReturn} onChange={(event) => {
-            if (isBulkReturn) setReturnFilters((current) => ({ ...current, pageSize: Number(event.target.value), offset: 0 }));
-            else { setPageSize(Number(event.target.value)); setOffset(0); }
-          }}>
-            {[25, 50, 100].map((size) => <option key={size} value={size}>{size}</option>)}
-          </select>
-        </label>
-        <button className="icon-button" disabled={loading || savingBulkReturn || cardOffset === 0} onClick={() => changeCardOffset(Math.max(0, cardOffset - cardPageSize))} aria-label={t.previousPage}>{direction === 'rtl' ? <FiChevronRight /> : <FiChevronLeft />}</button>
-        <label>{t.page}
-          <select aria-label={t.page} value={Math.floor(cardOffset / cardPageSize)} disabled={loading || savingBulkReturn || !totalCards} onChange={(event) => changeCardOffset(Number(event.target.value) * cardPageSize)}>
-            {Array.from({ length: Math.max(1, Math.ceil(totalCards / cardPageSize)) }, (_, index) => (
-              <option key={index} value={index}>{t.pageNumber(index + 1, Math.max(1, Math.ceil(totalCards / cardPageSize)))}</option>
-            ))}
-          </select>
-        </label>
-        <button className="icon-button" disabled={loading || savingBulkReturn || cardOffset + cardPageSize >= totalCards} onClick={() => changeCardOffset(cardOffset + cardPageSize)} aria-label={t.nextPage}>{direction === 'rtl' ? <FiChevronLeft /> : <FiChevronRight />}</button>
-      </div>
-    </nav>
-  );
-
-  const renderDashboard = () => (
-    <>
-      <section className="welcome-panel">
-        <div>
-          <p className="eyebrow">{t.welcomeEyebrow}</p>
-          <h2>{t.welcomeTitle}</h2>
-          <p>{t.welcomeDescription}</p>
-        </div>
-      </section>
-      <section className="stats-grid">
-        <StatCard label={t.totalCards} value={dashboard.total} icon={<FiArchive />} tone="purple" />
-        <StatCard label={t.availableCards} value={dashboard.available} icon={<FiCheck />} tone="green" />
-        <StatCard label={t.soldCards} value={dashboard.sold} icon={<FiShoppingBag />} tone="orange" />
-        <StatCard label={t.salesToday} value={dashboard.soldToday} icon={<FiBarChart2 />} tone="blue" />
-      </section>
-      <section className="content-grid dashboard-grid">
-        <div className="panel">
-          <SectionHeading title={t.inventorySummary} subtitle={t.categoryDistribution} />
-          <div className="table-scroll">
-            <table className="data-table compact">
-              <thead><tr><th>{t.category}</th><th>{t.available}</th><th>{t.sold}</th><th>{t.total}</th></tr></thead>
-              <tbody>
-                {dashboard.categories.map((row) => (
-                  <tr key={row.category}>
-                    <td><span className="category-chip">{getCategoryLabel(row.category)}</span></td>
-                    <td>{row.available}</td><td>{row.sold}</td><td className="strong">{row.available + row.sold}</td>
-                  </tr>
-                ))}
-                {!dashboard.categories.length && <tr><td colSpan="4" className="empty-cell">{t.importToSee}</td></tr>}
-              </tbody>
-            </table>
-          </div>
-        </div>
-        <div className="panel">
-          <SectionHeading title={t.latestSales} subtitle={t.recentSaleFiles} />
-          <div className="recent-sales">
-            {sales.slice(0, 5).map((sale) => (
-              <button className="recent-sale" key={sale.id} onClick={() => { setActivePage('sales'); openSaleDetails(sale.id); }}>
-                <span className="recent-sale-icon"><FiFileText /></span>
-                <span className="recent-sale-copy"><strong>{sale.company}</strong><small>{sale.fileNumber} · {sale.saleDate}</small></span>
-                <span className="recent-count">{sale.count}</span>
-              </button>
-            ))}
-            {!sales.length && <p className="empty-message">{t.noSalesYet}</p>}
-          </div>
-        </div>
-      </section>
-      <section className="panel">
-        <SectionHeading title={t.resetDatabase} subtitle={t.resetDescription} />
-        <button className="button button-danger" disabled={resetting || backingUp || restoring || configuringBackup || automaticBackup?.running} onClick={resetDatabase}>
-          <FiTrash2 />{resetting ? t.resetting : t.resetDatabase}
-        </button>
-      </section>
-    </>
-  );
-
-  const renderInventory = () => (
-    <>
-      <PageIntro title={t.inventoryTitle} description={t.inventoryDescription} eyebrow={t.pageEyebrow} />
-      <section className="panel inventory-panel">
-        <div className="filter-row">
-          <label className="search-field inventory-search">
-            <FiSearch />
-            <input value={search} onChange={(event) => { setSearch(event.target.value); setOffset(0); }} placeholder={t.searchCard} />
-          </label>
-          <select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setOffset(0); }} aria-label={t.status}>
-            <option value="">{t.allStatuses}</option><option value="available">{t.available}</option><option value="sold">{t.sold}</option>
-          </select>
-          <select value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setOffset(0); }} aria-label={t.category}>
-            <option value="">{t.allCategories}</option>
-            {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{getCategoryLabel(item.category)}</option>)}
-          </select>
-        </div>
-        {selectedIds.length > 0 && (
-          <div className="selection-bar">
-            <strong>{t.selectedCards(selectedIds.length)}</strong>
-            <button className="button button-primary" onClick={() => setSaleDialogOpen(true)}><FiShoppingBag /> {t.recordSale}</button>
-            <button className="button button-outline" onClick={() => exportSelectedCards('csv')}><FiDownload /> {t.exportCsv}</button>
-            <button className="button button-outline" onClick={() => exportSelectedCards('txt')}><FiFileText /> {t.exportTxt}</button>
-            <button className="button button-outline" onClick={() => exportSelectedCards('pdf')}><FiPrinter /> {t.exportPdf}</button>
-            <button className="button button-outline" disabled={printingSale} onClick={() => exportSelectedCards('print')}><FiPrinter /> {t.recordSaleAndPrint}</button>
-            <button className="text-button" onClick={() => setSelectedIds([])}>{t.clearSelection}</button>
-          </div>
-        )}
-        {selectedIds.length === 0 && (
-          <div className="list-toolbar">
-            <span>{t.searchResults(totalCards)}</span>
-          </div>
-        )}
-        {renderPagination()}
-        {renderCardTable(cards, true)}
-        {renderPagination()}
-      </section>
-    </>
-  );
+  const inventoryPagination = <InventoryPagination t={t} direction={direction} total={totalCards} offset={cardOffset}
+    pageSize={cardPageSize} disabled={loading || savingBulkReturn} onOffsetChange={changeCardOffset}
+    onPageSizeChange={(value) => {
+      if (isBulkReturn) setReturnFilters((current) => ({ ...current, pageSize: value, offset: 0 }));
+      else { setPageSize(value); setOffset(0); }
+    }} />;
 
   const updateReturnRangeForm = (changes) => {
     setReturnRangeForm((current) => ({ ...current, ...changes }));
@@ -1284,552 +861,6 @@ function App() {
         ? { type: returnMethod === 'singleSerial' ? 'serialExact' : 'cardIdExact', from: singleIdentifier, to: singleIdentifier }
         : { ...returnRangeForm, from: returnRangeForm.from.trim(), to: returnRangeForm.to.trim() },
     }));
-  };
-
-  const renderBulkReturn = () => (
-    <>
-      <PageIntro title={t.bulkReturnTitle} description={t.bulkReturnDescription} eyebrow={t.pageEyebrow} />
-      <section className="panel inventory-panel">
-        <div className="form-grid">
-          <label>{t.returnMethod}
-            <select aria-label={t.returnMethod} disabled={savingBulkReturn} value={returnMethod} onChange={(event) => {
-              setReturnMethod(event.target.value);
-              setReturnSingleIdentifier('');
-              setRangeMatches(null);
-              setReturnFilters((current) => ({ ...current, range: null, query: '', category: '', offset: 0 }));
-            }}>
-              <option value="selection">{t.selectCardsManually}</option>
-              <option value="range">{t.returnByRange}</option>
-              <option value="singleSerial">{t.returnBySerial}</option>
-              <option value="singleCardId">{t.returnByCardId}</option>
-              <option value="printId">{t.returnByPrintId}</option>
-            </select>
-          </label>
-        </div>
-        {rangeReturnMode ? (
-          <form onSubmit={previewReturnRange}>
-            <fieldset className="form-grid bulk-sale-fields" disabled={savingBulkReturn}>
-              {returnMethod === 'printId' ? (
-                <label>{t.printId}<input required dir="ltr" value={returnPrintId} onChange={(event) => {
-                  setReturnPrintId(event.target.value);
-                  setRangeMatches(null);
-                  setReturnFilters((current) => ({ ...current, range: null, offset: 0 }));
-                }} /></label>
-              ) : returnMethod === 'singleSerial' || returnMethod === 'singleCardId' ? (
-                <label>{returnMethod === 'singleSerial' ? t.serialNumber : t.cardId}
-                  <input required dir="ltr" value={returnSingleIdentifier} onChange={(event) => {
-                    setReturnSingleIdentifier(event.target.value);
-                    setRangeMatches(null);
-                    setReturnFilters((current) => ({ ...current, range: null, offset: 0 }));
-                  }} />
-                </label>
-              ) : (<>
-              <label>{t.rangeIdentifier}
-                <select aria-label={t.rangeIdentifier} value={returnRangeForm.type} onChange={(event) => updateReturnRangeForm({ type: event.target.value, from: '', to: '' })}>
-                  <option value="serial">{t.serialNumber}</option><option value="cardId">{t.cardId}</option><option value="printId">{t.printId}</option>
-                </select>
-              </label>
-              <label>{t.rangeFrom}<input required dir="ltr" value={returnRangeForm.from} onChange={(event) => updateReturnRangeForm({ from: event.target.value })} /></label>
-              <label>{t.rangeTo}<input required dir="ltr" value={returnRangeForm.to} onChange={(event) => updateReturnRangeForm({ to: event.target.value })} /></label>
-              </>)}
-            </fieldset>
-            <div className="import-footer">
-              <p>{returnMethod === 'printId' ? t.returnPrintIdNote : returnMethod === 'range' ? t.returnRangeNote : t.returnSingleNote}</p>
-              <button type="submit" className="button button-outline" disabled={loading || savingBulkReturn || (returnMethod === 'printId' ? !returnPrintId.trim() : returnMethod === 'range' ? !returnRangeForm.from.trim() || !returnRangeForm.to.trim() : !returnSingleIdentifier.trim())}>{returnMethod === 'printId' ? t.previewPrintId : returnMethod === 'range' ? t.previewRange : t.previewSingle}</button>
-            </div>
-          </form>
-        ) : (
-        <>
-        <div className="filter-row">
-          <label className="search-field inventory-search">
-            <FiSearch />
-            <input disabled={savingBulkReturn} value={returnFilters.query} placeholder={t.searchCard}
-              onChange={(event) => setReturnFilters({ ...returnFilters, query: event.target.value, offset: 0 })} />
-          </label>
-          <select aria-label={t.category} disabled={savingBulkReturn} value={returnFilters.category}
-            onChange={(event) => setReturnFilters({ ...returnFilters, category: event.target.value, offset: 0 })}>
-            <option value="">{t.allCategories}</option>
-            {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{getCategoryLabel(item.category)}</option>)}
-          </select>
-        </div>
-        <div className="selection-bar">
-          <strong>{t.selectedCards(returnIds.length)}</strong>
-          <button className="button button-primary" disabled={loading || savingBulkReturn || !returnIds.length} onClick={() => { setPendingRangeReturn(null); setBulkReturnOpen(true); }}>
-            <FiRotateCcw /> {t.returnSelectedCards}
-          </button>
-          <button className="text-button" disabled={savingBulkReturn || !returnIds.length} onClick={() => setReturnIds([])}>{t.clearSelection}</button>
-        </div>
-        <p className="empty-message">{t.bulkReturnSelectionNote}</p>
-        </>
-        )}
-        {rangeReturnMode && cardReturnRange && rangeMatches !== null && (
-          <div className="selection-bar">
-            <strong>{t.rangeMatchCount(rangeMatches.length)}</strong>
-            <button className="button button-primary" disabled={loading || savingBulkReturn || !rangeMatches.length} onClick={() => {
-              setPendingRangeReturn({ range: cardReturnRange, matches: rangeMatches });
-              setBulkReturnOpen(true);
-            }}><FiRotateCcw /> {t.returnAllMatches}</button>
-          </div>
-        )}
-        {rangeReturnMode && (!cardReturnRange || rangeMatches === null) ? (
-          <p className="empty-message">{returnMethod === 'printId' ? t.previewPrintIdFirst : returnMethod === 'range' ? t.previewRangeFirst : t.previewSingleFirst}</p>
-        ) : (
-        <>
-        {renderPagination()}
-        {renderCardTable(cards.filter((card) => card.status === 'sold'), !rangeReturnMode, true)}
-        {renderPagination()}
-        </>
-        )}
-      </section>
-    </>
-  );
-
-  const renderBulkSale = () => {
-    const available = dashboard.categories.find((item) => item.category === bulkSaleForm.category)?.available || 0;
-    const quantity = Number(bulkSaleForm.quantity);
-    return (
-      <>
-        <PageIntro title={t.bulkSaleTitle} description={t.bulkSaleDescription} eyebrow={t.pageEyebrow} />
-        <form className="panel" onSubmit={submitBulkSale}>
-          <fieldset className="form-grid bulk-sale-fields" disabled={savingBulkSale}>
-            <label>{t.category}
-              <select required value={bulkSaleForm.category} onChange={(event) => setBulkSaleForm({ ...bulkSaleForm, category: event.target.value })}>
-                <option value="">{t.chooseCategory}</option>
-                {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{getCategoryLabel(item.category)}</option>)}
-              </select>
-            </label>
-            <label>{t.quantity}
-              <input required type="number" min="1" step="1" max={available} value={bulkSaleForm.quantity} onChange={(event) => setBulkSaleForm({ ...bulkSaleForm, quantity: event.target.value })} />
-              <small>{t.bulkSaleAvailable(available)}</small>
-            </label>
-            <label>{t.recipientCompany}<input required value={bulkSaleForm.company} onChange={(event) => setBulkSaleForm({ ...bulkSaleForm, company: event.target.value })} placeholder={t.buyerPlaceholder} /></label>
-            <label>{t.saleSource}<input value={bulkSaleForm.source} onChange={(event) => setBulkSaleForm({ ...bulkSaleForm, source: event.target.value })} placeholder={t.optionalSourcePlaceholder} /></label>
-            <label>{t.saleDate}<input required type="date" value={bulkSaleForm.saleDate} onChange={(event) => setBulkSaleForm({ ...bulkSaleForm, saleDate: event.target.value })} /></label>
-            <label>{t.saleExportFormat}
-              <select aria-label={t.saleExportFormat} value={bulkSaleForm.exportFormat} onChange={(event) => setBulkSaleForm({ ...bulkSaleForm, exportFormat: event.target.value })}>
-                <option value="txt">TXT</option><option value="pdf">PDF</option>
-              </select>
-            </label>
-          </fieldset>
-          <div className="import-footer">
-            <p>{t.bulkSaleNote}</p>
-            <button type="submit" className="button button-primary" disabled={loading || savingBulkSale || !bulkSaleForm.category || !bulkSaleForm.company.trim() || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > available}>
-              {bulkSaleForm.exportFormat === 'pdf' ? <FiPrinter /> : <FiFileText />}{savingBulkSale ? t.savingSale : t.confirmSaleAndExport(bulkSaleForm.exportFormat.toUpperCase())}
-            </button>
-          </div>
-        </form>
-      </>
-    );
-  };
-
-  const renderImport = () => (
-    <>
-      <PageIntro title={t.importTitle} description={t.importDescription} eyebrow={t.pageEyebrow} />
-      <section className="panel import-panel">
-        <div className="import-file-groups">
-          {[
-            { kind: 'excel', title: t.excelFiles, formats: '.xls, .xlsx, .csv', accept: '.xls,.xlsx,.csv,text/csv' },
-            { kind: 'text', title: t.textFiles, formats: '.txt', accept: '.txt,text/plain' },
-          ].map(({ kind, title, formats, accept }) => {
-            const files = importRows.filter((row) => row.kind === kind);
-            return (
-              <div className="import-file-group" key={kind}>
-                <h3>{title}</h3>
-                <label className="drop-zone">
-                  <span className="drop-icon"><FiUploadCloud /></span>
-                  <strong>{title}</strong>
-                  <small>{formats}</small>
-                  <span className="button button-outline">
-                    {loadingImportFiles ? t.readingFiles : files.length ? t.selectedFiles(files.length) : t.browseFiles}
-                  </span>
-                  <input
-                    type="file"
-                    aria-label={title}
-                    accept={accept}
-                    multiple
-                    disabled={loadingImportFiles || uploadingAll}
-                    onChange={(event) => addImportFiles(event, kind)}
-                  />
-                </label>
-                {files.length > 0 && (
-                  <div className="import-file-list" aria-label={`${t.selectedFilesTitle}: ${title}`}>
-                    {files.map((row) => (
-                      <div className="import-file-item" key={row.id}>
-                        <FiFileText />
-                        <span>{row.file.name}{row.errorMessage && <small className="import-row-error">{row.errorMessage}</small>}</span>
-                        <button
-                          type="button"
-                          className="icon-button import-file-remove"
-                          aria-label={t.removeFile(row.file.name)}
-                          disabled={loadingImportFiles || uploadingAll}
-                          onClick={() => removeImportRow(row.id)}
-                        >
-                          <FiTrash2 />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-          <div className="import-file-group">
-            <h3>{t.pastedContent}</h3>
-            <form onSubmit={addPastedContent}>
-              <p className="paste-hint">{t.pasteInstructions}</p>
-              <div className="form-grid paste-fields">
-                <label>{t.category}
-                  <select required disabled={loadingImportFiles || uploadingAll} value={pasteCategory} onChange={(event) => setPasteCategory(event.target.value)}>
-                    <option value="">{t.chooseCategory}</option>
-                    {[...new Set([...Object.keys(categoryTags), ...dashboard.categories.map((item) => item.category)])].map((category) => <option key={category} value={category}>{getCategoryLabel(category)}</option>)}
-                  </select>
-                </label>
-              </div>
-              <label className="paste-input">{t.pasteTextLabel}
-                <textarea required dir="ltr" value={pastedText} disabled={loadingImportFiles || uploadingAll} onChange={(event) => setPastedText(event.target.value)} placeholder={t.pastePlaceholder} />
-              </label>
-              <button type="submit" className="button button-outline" disabled={loadingImportFiles || uploadingAll}>{t.addPastedContent}</button>
-            </form>
-            {importRows.filter((row) => row.kind === 'paste').map((row) => (
-              <div className="import-file-item paste-queued" key={row.id}>
-                <FiFileText />
-                <span>{row.file.name}: {row.cards.length} — {getCategoryLabel(row.cards[0].category)}</span>
-                <button type="button" className="icon-button import-file-remove" aria-label={t.removeFile(row.file.name)}
-                  disabled={loadingImportFiles || uploadingAll} onClick={() => removeImportRow(row.id)}><FiTrash2 /></button>
-              </div>
-            ))}
-          </div>
-        </div>
-        <div className="form-grid">
-          <label>{t.supplierCompany}<select disabled={loadingSuppliers || uploadingAll} value={importMetadata.supplierId} onChange={(event) => setImportMetadata({ supplierId: event.target.value })}>
-              <option value="">{t.supplierSelectPlaceholder}</option>
-              {suppliers.filter((supplier) => supplier.active).map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}
-          </select></label>
-        </div>
-        <button className="text-button" onClick={() => setActivePage('suppliers')}>{t.manageSuppliers}</button>
-        <div className="import-footer">
-          <p>{t.importNote}</p>
-        </div>
-      </section>
-      <section className="panel import-queue-panel">
-        <SectionHeading title={t.uploadQueueTitle} subtitle={t.uploadQueueDescription} />
-        <div className="import-queue-actions">
-          <button type="button" className="button button-primary"
-            disabled={!importOrders.length || loadingImportFiles || uploadingAll}
-            onClick={uploadAllImports}><FiUploadCloud />{uploadingAll ? t.importing : t.uploadAll}</button>
-          <button type="button" className="button button-outline"
-            disabled={(!importRows.length && !completedImports.size) || loadingImportFiles || uploadingAll}
-            onClick={() => setResetQueueConfirmation(true)}><FiRotateCcw />{t.resetUploadQueue}</button>
-        </div>
-        <div className="table-scroll">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>{t.fileNames}</th>
-                <th>{t.category}</th>
-                <th>{t.batchNumber}</th>
-                <th>{t.quantity}</th>
-                <th>{t.detectedExpirationDates}</th>
-                <th>{t.fallbackExpirationDate}</th>
-                <th>{t.status}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...completedImports.values(), ...importOrders].map((row) => (
-                <tr key={row.category}>
-                  <td><span className="strong">{row.files.join(', ')}</span></td>
-                  <td>{getCategoryLabel(row.category)}</td>
-                  <td>
-                    <span className="code-cell">{renderIdentifier(row.batchNumber, t.batchNumber)}</span>
-                    {row.errorMessage && <small className="import-row-error">{row.errorMessage}</small>}
-                  </td>
-                  <td>{row.cards.length}</td>
-                  <td>
-                    {row.expirationDates.length
-                      ? row.expirationDates.map((date) => <div key={date} dir="ltr">{date}</div>)
-                      : '—'}
-                  </td>
-                  <td>
-                    {!completedImports.has(row.category) && row.cards.some((card) => !card.expiresOn) ? (
-                      <label className="import-expiration">
-                        <span>{t.missingExpirationCount(row.cards.filter((card) => !card.expiresOn).length)}</span>
-                        <input type="date" aria-label={`${t.fallbackExpirationDate}: ${getCategoryLabel(row.category)}`} value={importExpirationDates.get(row.category) || ''}
-                          disabled={loadingImportFiles || uploadingAll}
-                          onChange={(event) => {
-                            const value = event.target.value;
-                            setImportExpirationDates((current) => new Map(current).set(row.category, value));
-                          }} />
-                      </label>
-                    ) : '—'}
-                  </td>
-                  <td>
-                    <div className={`import-progress ${importStatuses.get(row.category)?.state || ''}`} role="status">
-                      {importStatuses.get(row.category)?.state === 'uploading' && <span className="import-spinner" aria-hidden="true" />}
-                      {importStatuses.get(row.category)?.state === 'completed'
-                        ? <span>
-                          {t.uploadCompleted} {t.importAdded(importStatuses.get(row.category).result.inserted)}{' '}
-                          <span className={importStatuses.get(row.category).result.duplicates ? 'import-skipped' : undefined}>{t.importDuplicates(importStatuses.get(row.category).result.duplicates)}</span>{' '}
-                          <span className={importStatuses.get(row.category).result.invalid ? 'import-skipped' : undefined}>{t.importInvalid(importStatuses.get(row.category).result.invalid)}</span>
-                        </span>
-                        : importStatuses.get(row.category)?.state === 'failed'
-                          ? t.importFailed(localizeError(importStatuses.get(row.category).error, language))
-                          : importStatuses.get(row.category)?.state === 'uploading'
-                            ? t.importing
-                            : row.errorMessage ? t.uploadNeedsAttention : t.uploadPending}
-                    </div>
-                    {importStatuses.get(row.category)?.state === 'completed' && importStatuses.get(row.category).result.duplicates > 0 && (
-                      Array.isArray(importStatuses.get(row.category).result.duplicateCards)
-                        && importStatuses.get(row.category).result.duplicateCards.length === importStatuses.get(row.category).result.duplicates
-                        ? <button type="button" className="button button-outline button-small"
-                          onClick={() => {
-                            setDuplicateSearch('');
-                            setDuplicateOffset(0);
-                            setDuplicateReview({ category: row.category, cards: importStatuses.get(row.category).result.duplicateCards });
-                          }}>{t.reviewDuplicates}</button>
-                        : <div className="import-row-error">{t.duplicateReviewUnavailable}</div>
-                    )}
-                    {row.errorMessage && (
-                      <button type="button" className="button button-outline button-small"
-                        disabled={loadingImportFiles || uploadingAll}
-                        onClick={() => retryImportBatch(row.category)}>{t.retry}</button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {!importOrders.length && !completedImports.size && (
-                <tr><td colSpan="7" className="empty-cell">{t.noImportFiles}</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
-      <section className="info-panel"><FiCommand /><span><strong>{t.localDatabase}</strong> {t.localDatabaseNote}</span></section>
-    </>
-  );
-
-  const renderSalesTable = (rows) => (
-    <div className="table-scroll">
-      <table className="data-table">
-        <thead><tr><th>{t.saleFilePrintId}</th><th>{t.company}</th><th>{t.saleSource}</th><th>{t.category}</th><th>{t.date}</th><th>{t.cardCount}</th><th>{t.saleExportFormat}</th><th>{t.action}</th></tr></thead>
-        <tbody>
-          {rows.map((sale) => (
-            <tr key={sale.id} className={selectedSale === sale.id ? 'selected-row' : ''}>
-              <td className="code-cell">{sale.fileNumber}</td><td className="strong">{sale.company}</td><td>{sale.source || '—'}</td>
-              <td>{Array.isArray(sale.categories) ? sale.categories.map(getCategoryLabel).join(', ') || '—' : t.salesCategoryRestart}</td>
-              <td>{sale.saleDate}</td><td>{sale.count}</td>
-              <td>{sale.exportFormat?.toUpperCase() || '—'}</td>
-              <td><button className="button button-small button-outline" onClick={() => openSaleDetails(sale.id)}>{t.viewDetails}</button></td>
-            </tr>
-          ))}
-          {!rows.length && <tr><td colSpan="8" className="empty-cell">{t.noSalesInRange}</td></tr>}
-        </tbody>
-      </table>
-    </div>
-  );
-
-  const renderListPagination = (total, offset, size, setPageOffset, setSize, label, sizeLabel) => {
-    const pages = Math.max(1, Math.ceil(total / size));
-    return (
-      <nav className="pagination" aria-label={label}>
-        <span>{t.pageRange(total ? offset + 1 : 0, Math.min(offset + size, total), total)}</span>
-        <div>
-          <label>{sizeLabel}
-            <select value={size} onChange={(event) => { setSize(Number(event.target.value)); setPageOffset(0); }}>
-              {[25, 50, 100].map((value) => <option key={value} value={value}>{value}</option>)}
-            </select>
-          </label>
-          <button type="button" className="icon-button" disabled={offset === 0} onClick={() => setPageOffset(Math.max(0, offset - size))} aria-label={t.previousPage}>{direction === 'rtl' ? <FiChevronRight /> : <FiChevronLeft />}</button>
-          <label>{t.page}
-            <select value={Math.floor(offset / size)} disabled={!total} onChange={(event) => setPageOffset(Number(event.target.value) * size)}>
-              {Array.from({ length: pages }, (_, index) => <option key={index} value={index}>{t.pageNumber(index + 1, pages)}</option>)}
-            </select>
-          </label>
-          <button type="button" className="icon-button" disabled={offset + size >= total} onClick={() => setPageOffset(offset + size)} aria-label={t.nextPage}>{direction === 'rtl' ? <FiChevronLeft /> : <FiChevronRight />}</button>
-        </div>
-      </nav>
-    );
-  };
-
-  const renderSales = () => (
-    <>
-      <PageIntro title={t.salesTitle} description={t.salesDescription} eyebrow={t.pageEyebrow} />
-      <section className="panel">
-        <div className="filter-row sales-filters">
-          <label className="search-field inventory-search"><FiSearch /><input value={salesSearch} onChange={(event) => setSalesSearch(event.target.value)} placeholder={t.salesSearch} /></label>
-          <label className="date-filter">{t.from}<input type="date" value={fromDate} onChange={(event) => setSaleDateFilter(setFromDate, event.target.value)} /></label>
-          <label className="date-filter">{t.to}<input type="date" value={toDate} onChange={(event) => setSaleDateFilter(setToDate, event.target.value)} /></label>
-        </div>
-        <div className="screen-only">
-          {renderSalesTable(sales.slice(salesPageOffset, salesPageOffset + salesPageSize))}
-          {renderListPagination(sales.length, salesPageOffset, salesPageSize, setSalesOffset, setSalesPageSize, t.salesPagination, t.salesPerPage)}
-        </div>
-        {preparingPrint && <div className="print-only">{renderSalesTable(sales)}</div>}
-      </section>
-      {selectedSaleRecord && (
-        <section className="panel sale-detail-panel">
-          <div className="detail-heading">
-            <div><p className="eyebrow">{t.saleDetails}</p><h3>{selectedSaleRecord.company} <span>{selectedSaleRecord.fileNumber}</span></h3></div>
-            <button className="icon-button" onClick={() => setSelectedSale(null)} aria-label={t.close}><FiX /></button>
-          </div>
-          <p className="detail-meta">{t.saleSource}: {selectedSaleRecord.source || '—'} <span>·</span> {t.date}: {selectedSaleRecord.saleDate} <span>·</span> {t.cards}: {visibleSaleCards.length}</p>
-          {saleCategories.length > 1 && (
-            <label>{t.saleCategory}
-              <select value={saleCategory} onChange={(event) => { setSaleCategory(event.target.value); setSaleCardsOffset(0); }}>
-                <option value="">{t.chooseSaleCategory}</option>
-                {saleCategories.map((category) => <option key={category} value={category}>{getCategoryLabel(category)}</option>)}
-              </select>
-            </label>
-          )}
-          <div className="export-actions">
-            {['txt', 'csv', 'xlsx', 'pdf'].map((format) => (
-              <button className="button button-outline" key={format} disabled={!visibleSaleCards.length} onClick={() => saveCardsFile(format, visibleSaleCards, selectedSaleRecord)}>
-                {format === 'pdf' ? <FiPrinter /> : <FiDownload />} {t.export} {format.toUpperCase()}
-              </button>
-            ))}
-            <button className="button button-outline" disabled={printingSale || !visibleSaleCards.length} onClick={() => printSaleCards(selectedSaleRecord, saleCategories.length > 1 ? saleCategory : undefined)}><FiPrinter /> {printingSale ? t.printing : t.printCards}</button>
-            <button className="button button-outline" disabled={!visibleSaleCards.length} onClick={() => window.print()}><FiPrinter /> {t.printList}</button>
-          </div>
-          <div className="screen-only">
-            {renderCardTable(visibleSaleCards.slice(saleCardsPageOffset, saleCardsPageOffset + saleCardsPageSize))}
-            {renderListPagination(visibleSaleCards.length, saleCardsPageOffset, saleCardsPageSize, setSaleCardsOffset, setSaleCardsPageSize, t.saleCardsPagination, t.rowsPerPage)}
-          </div>
-          {preparingPrint && <div className="print-only">{renderCardTable(visibleSaleCards)}</div>}
-        </section>
-      )}
-    </>
-  );
-
-  const renderOrders = () => (
-    <>
-      <PageIntro title={t.ordersTitle} description={t.ordersDescription} eyebrow={t.pageEyebrow} />
-      <section className="panel orders-panel">
-        <div className="filter-row">
-          <label className="search-field inventory-search"><FiSearch /><input value={orderSearch} onChange={(event) => { setOrderSearch(event.target.value); setOrderOffset(0); }} placeholder={t.orderSearch} /></label>
-          <select aria-label={t.status} value={orderStatus} onChange={(event) => { setOrderStatus(event.target.value); setOrderOffset(0); }}>
-            <option value="">{t.allStatuses}</option>
-            {['pending', 'completed', 'cancelled'].map((status) => <option key={status} value={status}>{t.orderStatuses[status]}</option>)}
-          </select>
-          <select aria-label={t.supplierCompany} value={orderSupplier} onChange={(event) => { setOrderSupplier(event.target.value); setOrderOffset(0); }}>
-            <option value="">{t.allSuppliers}</option>
-            {suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}{supplier.active ? '' : ` (${t.supplierInactive})`}</option>)}
-          </select>
-          <button className="button button-primary" onClick={() => setActivePage('import')}><FiUploadCloud />{t.navImport}</button>
-        </div>
-        {loadingOrders && <div className="loading-bar" aria-label={t.loading} />}
-        <div className="table-scroll">
-          <table className="data-table">
-            <thead><tr><th scope="col" aria-label={t.rowNumber}>#</th><th>{t.orderNumber}</th><th>{t.supplierCompany}</th><th>{t.category}</th><th>{t.quantity}</th><th>{t.orderDate}</th><th>{t.batch}</th><th>{t.status}</th><th>{t.action}</th></tr></thead>
-            <tbody>
-              {(preparingPrint ? orders : orders.slice(orderPageOffset, orderPageOffset + orderPageSize)).map((order, index) => (
-                <tr key={order.id}>
-                  <td>{(preparingPrint ? 0 : orderPageOffset) + index + 1}</td><td className="code-cell">{renderIdentifier(order.orderNumber, t.orderNumber)}</td><td className="strong">{order.company || '—'}</td><td>{getCategoryLabel(order.category)}</td><td>{order.quantity}</td>
-                  <td><bdi>{formatOrderDate(order.orderDate, order.createdAtUtc, t.timePeriods)}</bdi></td>
-                  <td className="code-cell">{renderIdentifier(order.batch, t.batch)}</td>
-                  <td><span className={`status-pill ${order.status}`}>{t.orderStatuses[order.status]}</span></td>
-                  <td><div className="order-actions">
-                    {order.status === 'pending' && <>
-                      <button className="button button-small button-primary" disabled={savingOrder} onClick={() => openOrderAction(order, 'fulfill')}><FiUploadCloud />{t.fulfillOrder}</button>
-                      <button className="button button-small button-outline" disabled={savingOrder} onClick={() => openOrderAction(order, 'cancel')}>{t.cancelOrder}</button>
-                    </>}
-                    <button className="button button-small button-outline" disabled={savingOrder} onClick={() => exportOrderSummary(order)}><FiDownload />{t.exportOrderSummary}</button>
-                    <button className="button button-small button-danger" disabled={savingOrder} onClick={() => openOrderAction(order, 'delete')}><FiTrash2 />{t.deleteOrder}</button>
-                  </div></td>
-                </tr>
-              ))}
-              {!orders.length && <tr><td colSpan="9" className="empty-cell">{loadingOrders ? t.loading : t.noOrders}</td></tr>}
-            </tbody>
-          </table>
-        </div>
-        {renderListPagination(orders.length, orderPageOffset, orderPageSize, setOrderOffset, setOrderPageSize, t.ordersPagination, t.ordersPerPage)}
-      </section>
-    </>
-  );
-
-  const renderSuppliers = () => {
-    const displayedSuppliers = preparingPrint
-      ? matchingSuppliers
-      : matchingSuppliers.slice(supplierPageOffset, supplierPageOffset + supplierPageSize);
-    return (
-      <>
-        <PageIntro title={t.suppliersTitle} description={t.suppliersDescription} eyebrow={t.pageEyebrow} />
-        <section className="panel">
-          <div className="filter-row">
-            <label className="search-field inventory-search"><FiSearch /><input placeholder={t.supplierSearch} value={supplierSearch} onChange={(event) => { setSupplierSearch(event.target.value); setSupplierOffset(0); }} /></label>
-            <select aria-label={t.status} value={supplierStatus} onChange={(event) => { setSupplierStatus(event.target.value); setSupplierOffset(0); }}>
-              <option value="">{t.allStatuses}</option><option value="active">{t.supplierActive}</option><option value="inactive">{t.supplierInactive}</option>
-            </select>
-            <button className="button button-primary" disabled={savingSupplier} onClick={() => openSupplierForm()}>{t.addSupplier}</button>
-          </div>
-          {loadingSuppliers && <div className="loading-bar" aria-label={t.loading} />}
-          <div className="table-scroll">
-            <table className="data-table">
-              <thead><tr><th>{t.supplierName}</th><th>{t.supplierContact}</th><th>{t.supplierNotes}</th><th>{t.status}</th><th>{t.navOrders}</th><th>{t.totalCards}</th><th>{t.availableCards}</th><th>{t.soldCards}</th><th>{t.action}</th></tr></thead>
-              <tbody>
-                {displayedSuppliers.map((supplier) => (
-                  <tr key={supplier.id}>
-                    <td className="strong">{supplier.name}</td>
-                    <td><span className="supplier-detail-text">{supplier.contact || '—'}</span></td>
-                    <td><span className="supplier-detail-text">{supplier.notes || '—'}</span></td>
-                    <td><span className={`status-pill ${supplier.active ? 'available' : 'cancelled'}`}>{supplier.active ? t.supplierActive : t.supplierInactive}</span></td>
-                    <td>{supplier.orderCount}</td><td>{supplier.totalCards}</td><td>{supplier.availableCards}</td><td>{supplier.soldCards}</td>
-                    <td><div className="order-actions">
-                      <button className="button button-small button-outline" disabled={savingSupplier} onClick={() => openSupplierForm(supplier)}>{t.editSupplier}</button>
-                      <button className="button button-small button-outline" onClick={() => { setOrderSearch(''); setOrderStatus(''); setOrderSupplier(String(supplier.id)); setOrderOffset(0); setActivePage('orders'); }}>{t.viewSupplierOrders}</button>
-                      <button className="button button-small button-outline" disabled={savingSupplier} onClick={() => { setSupplierError(''); setSupplierToToggle(supplier); }}>{supplier.active ? t.deactivateSupplier : t.reactivateSupplier}</button>
-                    </div></td>
-                  </tr>
-                ))}
-                {!matchingSuppliers.length && <tr><td colSpan="9" className="empty-cell">{loadingSuppliers ? t.loading : t.noSuppliers}</td></tr>}
-              </tbody>
-            </table>
-          </div>
-          {renderListPagination(matchingSuppliers.length, supplierPageOffset, supplierPageSize, setSupplierOffset, setSupplierPageSize, t.suppliersPagination, t.suppliersPerPage)}
-        </section>
-      </>
-    );
-  };
-
-  const renderReports = () => {
-    const salesCount = sales.reduce((sum, sale) => sum + sale.count, 0);
-    return (
-      <>
-        <PageIntro title={t.reportsTitle} description={t.reportsDescription} eyebrow={t.pageEyebrow} />
-        <section className="panel">
-          <div className="filter-row report-filters">
-            <label className="date-filter">{t.fromDate}<input type="date" value={fromDate} onChange={(event) => setSaleDateFilter(setFromDate, event.target.value)} /></label>
-            <label className="date-filter">{t.toDate}<input type="date" value={toDate} onChange={(event) => setSaleDateFilter(setToDate, event.target.value)} /></label>
-            <button className="button button-outline" onClick={() => { setFromDate(''); setToDate(''); }}>{t.allPeriods}</button>
-          </div>
-          <div className="report-summary">
-            <div><small>{t.saleFileCount}</small><strong>{sales.length}</strong></div>
-            <div><small>{t.totalCardsSold}</small><strong>{salesCount}</strong></div>
-            <div><small>{t.companyCount}</small><strong>{reportByCompany.length}</strong></div>
-          </div>
-          <SectionHeading title={t.salesByCompany} subtitle={t.salesByCompanySubtitle} />
-          <div className="table-scroll">
-            <table className="data-table">
-              <thead><tr><th>{t.company}</th><th>{t.saleFileCountColumn}</th><th>{t.soldCardsColumn}</th></tr></thead>
-              <tbody>
-                {reportByCompany.map((row) => <tr key={row.company}><td className="strong">{row.company}</td><td>{row.transactions}</td><td>{row.cards}</td></tr>)}
-                {!reportByCompany.length && <tr><td colSpan="3" className="empty-cell">{t.noSalesInPeriod}</td></tr>}
-              </tbody>
-            </table>
-          </div>
-        </section>
-        <section className="panel report-history">
-          <SectionHeading title={t.salesHistory} subtitle={t.selectFileToRetrieve} />
-          <div className="table-scroll">
-            <table className="data-table compact">
-              <thead><tr><th>{t.saleFilePrintId}</th><th>{t.company}</th><th>{t.saleSource}</th><th>{t.date}</th><th>{t.cardCount}</th><th>{t.action}</th></tr></thead>
-              <tbody>
-                {sales.map((sale) => <tr key={sale.id}><td className="code-cell">{sale.fileNumber}</td><td>{sale.company}</td><td>{sale.source || '—'}</td><td>{sale.saleDate}</td><td>{sale.count}</td><td><button className="text-button" onClick={() => { setActivePage('sales'); openSaleDetails(sale.id); }}>{t.openFile}</button></td></tr>)}
-                {!sales.length && <tr><td colSpan="6" className="empty-cell">{t.noDataToDisplay}</td></tr>}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </>
-    );
   };
 
   if (!window.cardApp) {
@@ -1890,15 +921,45 @@ function App() {
           </div>}
           {notice && <div className={`notice ${notice.type}`} role="status"><span>{notice.text}</span><button onClick={() => setNotice(null)} aria-label={t.closeNotice}><FiX /></button></div>}
           {loading && <div className="loading-bar" aria-label={t.loading} />}
-          {activePage === 'home' && renderDashboard()}
-          {activePage === 'inventory' && renderInventory()}
-          {activePage === 'bulkSale' && renderBulkSale()}
-          {isBulkReturn && renderBulkReturn()}
-          {activePage === 'import' && renderImport()}
-          {activePage === 'orders' && renderOrders()}
-          {activePage === 'suppliers' && renderSuppliers()}
-          {activePage === 'sales' && renderSales()}
-          {activePage === 'reports' && renderReports()}
+          {activePage === 'home' && <DashboardScreen t={t} dashboard={dashboard} sales={sales}
+            onOpenSale={(id) => { setActivePage('sales'); openSaleDetails(id); }} onReset={resetDatabase}
+            resetting={resetting} resetDisabled={resetting || backingUp || restoring || configuringBackup || automaticBackup?.running} />}
+          {activePage === 'inventory' && <InventoryScreen t={t} dashboard={dashboard} cards={cards} totalCards={totalCards}
+            filters={{ search, setSearch, statusFilter, setStatusFilter, categoryFilter, setCategoryFilter, setOffset }}
+            selection={{ selectedIds, setSelectedIds, setSaleDialogOpen, exportSelectedCards, printingSale, setReturningCard }}
+            pagination={inventoryPagination} renderIdentifier={renderIdentifier} />}
+          {activePage === 'bulkSale' && <BulkSaleScreen t={t} dashboard={dashboard} form={bulkSaleForm} setForm={setBulkSaleForm}
+            onSubmit={submitBulkSale} saving={savingBulkSale} loading={loading} />}
+          {isBulkReturn && <BulkReturnScreen t={t} dashboard={dashboard} cards={cards} loading={loading} savingBulkReturn={savingBulkReturn}
+            state={{ returnMethod, returnPrintId, returnSingleIdentifier, returnRangeForm, returnFilters, rangeReturnMode, cardReturnRange, rangeMatches, returnIds }}
+            actions={{ setReturnMethod, setReturnSingleIdentifier, setRangeMatches, setReturnFilters, previewReturnRange, setReturnPrintId,
+              updateReturnRangeForm, setPendingRangeReturn, setBulkReturnOpen, setReturnIds }}
+            pagination={inventoryPagination} renderIdentifier={renderIdentifier} />}
+          {activePage === 'import' && <ImportScreen queue={importQueue} t={t} language={language} dashboard={dashboard}
+            suppliers={suppliers} loadingSuppliers={loadingSuppliers} importMetadata={importMetadata} setImportMetadata={setImportMetadata}
+            onManageSuppliers={() => setActivePage('suppliers')} renderIdentifier={renderIdentifier} />}
+          {activePage === 'orders' && <OrdersScreen t={t} direction={direction} orders={orders} suppliers={suppliers}
+            filters={{ orderSearch, setOrderSearch, orderStatus, setOrderStatus, orderSupplier, setOrderSupplier }}
+            pagination={{ orderPageOffset, orderPageSize, setOrderOffset, setOrderPageSize }}
+            loadingOrders={loadingOrders} savingOrder={savingOrder} preparingPrint={preparingPrint} renderIdentifier={renderIdentifier}
+            onImport={() => setActivePage('import')} openOrderAction={openOrderAction} setPreviewOrder={setPreviewOrder} exportOrderSummary={exportOrderSummary} />}
+          {activePage === 'suppliers' && <SuppliersScreen t={t} direction={direction} matchingSuppliers={matchingSuppliers}
+            filters={{ supplierSearch, setSupplierSearch, supplierStatus, setSupplierStatus }}
+            pagination={{ supplierPageOffset, supplierPageSize, setSupplierOffset, setSupplierPageSize }}
+            loadingSuppliers={loadingSuppliers} savingSupplier={savingSupplier} preparingPrint={preparingPrint} openSupplierForm={openSupplierForm}
+            onViewOrders={(supplier) => { setOrderSearch(''); setOrderStatus(''); setOrderSupplier(String(supplier.id)); setOrderOffset(0); setActivePage('orders'); }}
+            onToggleSupplier={(supplier) => { setSupplierError(''); setSupplierToToggle(supplier); }} />}
+          {activePage === 'sales' && <SalesScreen t={t} direction={direction} sales={sales}
+            filters={{ salesSearch, setSalesSearch, fromDate, setFromDate, toDate, setToDate }}
+            pagination={{ salesPageOffset, salesPageSize, setSalesOffset, setSalesPageSize, saleCardsPageOffset, saleCardsPageSize, setSaleCardsOffset, setSaleCardsPageSize }}
+            details={{ selectedSale, setSelectedSale, selectedSaleRecord, saleCategories, saleCategory, setSaleCategory, visibleSaleCards }}
+            preparingPrint={preparingPrint} printingSale={printingSale} renderIdentifier={renderIdentifier}
+            openSaleDetails={openSaleDetails} saveCardsFile={saveCardsFile} printSaleCards={printSaleCards} />}
+          {activePage === 'reports' && <ReportsScreen t={t} sales={sales} fromDate={fromDate} toDate={toDate}
+            onFromDateChange={(value) => setSaleDateFilter(setFromDate, value)}
+            onToDateChange={(value) => setSaleDateFilter(setToDate, value)}
+            onClearDates={() => { setFromDate(''); setToDate(''); }}
+            onOpenSale={(id) => { setActivePage('sales'); openSaleDetails(id); }} />}
         </div>
         <footer className="app-footer">
           <span dir="ltr">&copy; {new Date().getFullYear()} Samer Alsudani</span>
@@ -1912,58 +973,12 @@ function App() {
         {copyNotice?.type === 'error' && <button type="button" onClick={() => setCopyNotice(null)} aria-label={t.closeNotice}><FiX /></button>}
       </div>
 
-      {resetQueueConfirmation && (
-        <div className="modal-backdrop" role="presentation">
-          <section className="sale-modal" role="dialog" aria-modal="true" aria-labelledby="reset-queue-title">
-            <h2 id="reset-queue-title">{t.resetUploadQueue}</h2>
-            <p>{t.resetUploadQueueConfirmation}</p>
-            <div className="modal-actions">
-              <button type="button" className="button button-outline" onClick={() => setResetQueueConfirmation(false)}>{t.cancel}</button>
-              <button type="button" className="button button-primary" disabled={loadingImportFiles || uploadingAll} onClick={resetImportQueue}>{t.resetUploadQueue}</button>
-            </div>
-          </section>
-        </div>
-      )}
-      {duplicateReview && (
-        <div className="modal-backdrop" role="presentation">
-          <section className="sale-modal duplicate-modal" role="dialog" aria-modal="true" aria-labelledby="duplicate-review-title">
-            <h2 id="duplicate-review-title">{t.reviewDuplicates} — {getCategoryLabel(duplicateReview.category)}</h2>
-            <p>{t.duplicateReviewNote}</p>
-            <label>{t.duplicateReviewSearch}
-              <input autoFocus value={duplicateSearch} onChange={(event) => {
-                setDuplicateSearch(event.target.value);
-                setDuplicateOffset(0);
-              }} />
-            </label>
-            <div className="table-scroll">
-              <table className="data-table">
-                <thead><tr><th>{t.serialNumber}</th><th>{t.cardId}</th><th>{t.category}</th><th>{t.batch}</th><th>{t.supplierCompany}</th><th>{t.status}</th><th>{t.printId}</th></tr></thead>
-                <tbody>
-                  {matchingDuplicates.slice(duplicateOffset, duplicateOffset + 50).map((card, index) => (
-                    <tr key={duplicateOffset + index}>
-                      <td className="code-cell">{renderIdentifier(card.serial, t.serialNumber)}</td>
-                      <td className="code-cell">{renderIdentifier(card.cardId, t.cardId)}</td>
-                      <td>{getCategoryLabel(card.category)}</td>
-                      <td className="code-cell">{renderIdentifier(card.batch, t.batch)}</td>
-                      <td>{card.supplier || '—'}</td>
-                      <td><span className={`status-pill ${card.status}`}>{t[card.status]}</span></td>
-                      <td className="code-cell">{renderIdentifier(card.printId, t.printId)}</td>
-                    </tr>
-                  ))}
-                  {!matchingDuplicates.length && <tr><td className="empty-cell" colSpan="7">{t.noMatchingCards}</td></tr>}
-                </tbody>
-              </table>
-            </div>
-            <nav className="pagination" aria-label={t.duplicatePagination}>
-              <span>{t.pageRange(matchingDuplicates.length ? duplicateOffset + 1 : 0, Math.min(duplicateOffset + 50, matchingDuplicates.length), matchingDuplicates.length)}</span>
-              <div>
-                <button type="button" className="button button-outline button-small" disabled={duplicateOffset === 0} onClick={() => setDuplicateOffset(Math.max(0, duplicateOffset - 50))}>{t.previousPage}</button>
-                <button type="button" className="button button-outline button-small" disabled={duplicateOffset + 50 >= matchingDuplicates.length} onClick={() => setDuplicateOffset(duplicateOffset + 50)}>{t.nextPage}</button>
-              </div>
-            </nav>
-            <div className="modal-actions"><button type="button" className="button button-outline" onClick={() => setDuplicateReview(null)}>{t.close}</button></div>
-          </section>
-        </div>
+      <ImportDialogs queue={importQueue} t={t} renderIdentifier={renderIdentifier} />
+      {previewOrder && (
+        <OrderPreview order={previewOrder} language={language} t={t} direction={direction}
+          pageSize={previewOrderPageSize} setPageSize={setPreviewOrderPageSize}
+          onClose={() => setPreviewOrder(null)} onCardDeleted={handleOrderCardDeleted}
+          renderIdentifier={renderIdentifier} />
       )}
       {supplierForm && (
         <div className="modal-backdrop" role="presentation">
@@ -2062,18 +1077,6 @@ function App() {
       )}
     </main>
   );
-}
-
-function StatCard({ label, value, icon, tone }) {
-  return <article className="stat-card"><span className={`stat-icon ${tone}`}>{icon}</span><div><span className="stat-label">{label}</span><strong>{Number(value).toLocaleString('en-US')}</strong></div><span className="stat-decoration" /></article>;
-}
-
-function SectionHeading({ title, subtitle }) {
-  return <div className="section-heading"><div><h3>{title}</h3><p>{subtitle}</p></div><span className="section-heading-mark" /></div>;
-}
-
-function PageIntro({ title, description, eyebrow }) {
-  return <div className="page-intro"><div><p className="eyebrow">{eyebrow}</p><h2>{title}</h2><p>{description}</p></div><div className="intro-date">{today()}</div></div>;
 }
 
 export default App;

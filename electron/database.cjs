@@ -413,6 +413,26 @@ function createDatabase(databasePath) {
     return { deletedCards: count };
   });
 
+  const deleteOrderCard = db.transaction((orderId, cardId) => {
+    const order = getOrder(orderId);
+    if (!Number.isSafeInteger(cardId) || cardId < 1) throw new Error('Invalid card ID.');
+    const card = db.prepare(`
+      SELECT c.status, c.sale_id AS saleId,
+        EXISTS(SELECT 1 FROM sale_cards sc WHERE sc.card_id = c.id) AS hasSales
+      FROM cards c WHERE c.id = ? AND c.order_id = ?
+    `).get(cardId, orderId);
+    if (!card) throw new Error('Card not found in this order.');
+    if (card.status !== 'available' || card.saleId !== null || card.hasSales) {
+      throw new Error('Cannot delete a card with sales history.');
+    }
+    const count = db.prepare('SELECT COUNT(*) AS count FROM cards WHERE order_id = ?').get(orderId).count;
+    if (count <= 1 || order.quantity <= 1) {
+      throw new Error('Cannot delete the last card in an order. Delete the order instead.');
+    }
+    db.prepare('DELETE FROM cards WHERE id = ? AND order_id = ?').run(cardId, orderId);
+    db.prepare('UPDATE supplier_orders SET quantity = quantity - 1 WHERE id = ?').run(orderId);
+  });
+
   const fulfillOrder = db.transaction((orderId, cards) => {
     const order = requirePendingOrder(orderId);
     if (!Array.isArray(cards) || cards.length !== order.quantity) {
@@ -602,9 +622,14 @@ function createDatabase(databasePath) {
     return { ...totals, soldToday, categories };
   }
 
-  const listCards = db.transaction(({ query = '', status = '', category = '', limit = 100, offset = 0, returnRange = null } = {}) => {
+  const listCards = db.transaction(({ query = '', status = '', category = '', limit = 100, offset = 0, returnRange = null, orderId = null } = {}) => {
     const conditions = [];
     const params = {};
+    if (orderId !== null) {
+      getOrder(orderId);
+      conditions.push('c.order_id = @orderId');
+      params.orderId = orderId;
+    }
     if (returnRange !== null) {
       const range = returnRangeSql(returnRange);
       conditions.push("c.status = 'sold'", range.condition);
@@ -760,6 +785,10 @@ function createDatabase(databasePath) {
     getDashboard,
     getCardsByIds,
     getSaleCards,
+    getOrderCards: (orderId, pagination = {}) => {
+      getOrder(orderId);
+      return listCards({ orderId, query: pagination.query, limit: pagination.limit, offset: pagination.offset });
+    },
     importCards: (cards, metadata = {}) => importCards.immediate(cards, metadata),
     listOrders,
     listSuppliers,
@@ -768,6 +797,7 @@ function createDatabase(databasePath) {
     createOrder: (order) => createOrder.immediate(order),
     cancelOrder: (orderId) => cancelOrder.immediate(orderId),
     deleteOrder: (orderId, expectedCardCount) => deleteOrder.immediate(orderId, expectedCardCount),
+    deleteOrderCard: (orderId, cardId) => deleteOrderCard.immediate(orderId, cardId),
     fulfillOrder: (orderId, cards) => fulfillOrder.immediate(orderId, cards),
     listCards,
     listSales,

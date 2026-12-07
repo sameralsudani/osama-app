@@ -1,0 +1,83 @@
+import { FiDownload, FiPrinter, FiSearch, FiX } from 'react-icons/fi';
+import CardTable from '../components/CardTable.jsx';
+import ListPagination from '../components/ListPagination.jsx';
+import { PageIntro } from '../components/PageHeadings.jsx';
+import { getCategoryLabel } from '../utils.js';
+
+function SalesTable({ rows, t, selectedSale, openSaleDetails }) {
+  return (
+    <div className="table-scroll">
+      <table className="data-table">
+        <thead><tr><th>{t.saleFilePrintId}</th><th>{t.company}</th><th>{t.saleSource}</th><th>{t.category}</th><th>{t.date}</th><th>{t.cardCount}</th><th>{t.saleExportFormat}</th><th>{t.action}</th></tr></thead>
+        <tbody>
+          {rows.map((sale) => (
+            <tr key={sale.id} className={selectedSale === sale.id ? 'selected-row' : ''}>
+              <td className="code-cell">{sale.fileNumber}</td><td className="strong">{sale.company}</td><td>{sale.source || '—'}</td>
+              <td>{Array.isArray(sale.categories) ? sale.categories.map(getCategoryLabel).join(', ') || '—' : t.salesCategoryRestart}</td>
+              <td>{sale.saleDate}</td><td>{sale.count}</td>
+              <td>{sale.exportFormat?.toUpperCase() || '—'}</td>
+              <td><button className="button button-small button-outline" onClick={() => openSaleDetails(sale.id)}>{t.viewDetails}</button></td>
+            </tr>
+          ))}
+          {!rows.length && <tr><td colSpan="8" className="empty-cell">{t.noSalesInRange}</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export default function SalesScreen({ t, direction, sales, filters, pagination, details, preparingPrint, printingSale, renderIdentifier, openSaleDetails, saveCardsFile, printSaleCards }) {
+  const { salesSearch, setSalesSearch, fromDate, setFromDate, toDate, setToDate } = filters;
+  const { salesPageOffset, salesPageSize, setSalesOffset, setSalesPageSize,
+    saleCardsPageOffset, saleCardsPageSize, setSaleCardsOffset, setSaleCardsPageSize } = pagination;
+  const { selectedSale, setSelectedSale, selectedSaleRecord, saleCategories, saleCategory,
+    setSaleCategory, visibleSaleCards } = details;
+  return (
+    <>
+      <PageIntro title={t.salesTitle} description={t.salesDescription} eyebrow={t.pageEyebrow} />
+      <section className="panel">
+        <div className="filter-row sales-filters">
+          <label className="search-field inventory-search"><FiSearch /><input value={salesSearch} onChange={(event) => setSalesSearch(event.target.value)} placeholder={t.salesSearch} /></label>
+          <label className="date-filter">{t.from}<input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} /></label>
+          <label className="date-filter">{t.to}<input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} /></label>
+        </div>
+        <div className="screen-only">
+          <SalesTable rows={sales.slice(salesPageOffset, salesPageOffset + salesPageSize)} t={t} selectedSale={selectedSale} openSaleDetails={openSaleDetails} />
+          <ListPagination total={sales.length} offset={salesPageOffset} size={salesPageSize} setPageOffset={setSalesOffset} setSize={setSalesPageSize} label={t.salesPagination} sizeLabel={t.salesPerPage} t={t} direction={direction} />
+        </div>
+        {preparingPrint && <div className="print-only"><SalesTable rows={sales} t={t} selectedSale={selectedSale} openSaleDetails={openSaleDetails} /></div>}
+      </section>
+      {selectedSaleRecord && (
+        <section className="panel sale-detail-panel">
+          <div className="detail-heading">
+            <div><p className="eyebrow">{t.saleDetails}</p><h3>{selectedSaleRecord.company} <span>{selectedSaleRecord.fileNumber}</span></h3></div>
+            <button className="icon-button" onClick={() => setSelectedSale(null)} aria-label={t.close}><FiX /></button>
+          </div>
+          <p className="detail-meta">{t.saleSource}: {selectedSaleRecord.source || '—'} <span>·</span> {t.date}: {selectedSaleRecord.saleDate} <span>·</span> {t.cards}: {visibleSaleCards.length}</p>
+          {saleCategories.length > 1 && (
+            <label>{t.saleCategory}
+              <select value={saleCategory} onChange={(event) => { setSaleCategory(event.target.value); setSaleCardsOffset(0); }}>
+                <option value="">{t.chooseSaleCategory}</option>
+                {saleCategories.map((category) => <option key={category} value={category}>{getCategoryLabel(category)}</option>)}
+              </select>
+            </label>
+          )}
+          <div className="export-actions">
+            {['txt', 'csv', 'xlsx', 'pdf'].map((format) => (
+              <button className="button button-outline" key={format} disabled={!visibleSaleCards.length} onClick={() => saveCardsFile(format, visibleSaleCards, selectedSaleRecord)}>
+                {format === 'pdf' ? <FiPrinter /> : <FiDownload />} {t.export} {format.toUpperCase()}
+              </button>
+            ))}
+            <button className="button button-outline" disabled={printingSale || !visibleSaleCards.length} onClick={() => printSaleCards(selectedSaleRecord, saleCategories.length > 1 ? saleCategory : undefined)}><FiPrinter /> {printingSale ? t.printing : t.printCards}</button>
+            <button className="button button-outline" disabled={!visibleSaleCards.length} onClick={() => window.print()}><FiPrinter /> {t.printList}</button>
+          </div>
+          <div className="screen-only">
+            <CardTable rows={visibleSaleCards.slice(saleCardsPageOffset, saleCardsPageOffset + saleCardsPageSize)} renderIdentifier={renderIdentifier} t={t} />
+            <ListPagination total={visibleSaleCards.length} offset={saleCardsPageOffset} size={saleCardsPageSize} setPageOffset={setSaleCardsOffset} setSize={setSaleCardsPageSize} label={t.saleCardsPagination} sizeLabel={t.rowsPerPage} t={t} direction={direction} />
+          </div>
+          {preparingPrint && <div className="print-only"><CardTable rows={visibleSaleCards} renderIdentifier={renderIdentifier} t={t} /></div>}
+        </section>
+      )}
+    </>
+  );
+}

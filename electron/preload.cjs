@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('cardApp', {
   listSales: (filters) => ipcRenderer.invoke('sales:list', filters),
   getSaleCards: (saleId) => ipcRenderer.invoke('sales:cards', saleId),
   listOrders: (filters) => ipcRenderer.invoke('orders:list', filters),
+  getOrderCards: (orderId, pagination) => ipcRenderer.invoke('orders:cards', orderId, pagination),
+  deleteOrderCard: (orderId, cardId) => ipcRenderer.invoke('orders:delete-card', orderId, cardId),
   createOrder: (order) => ipcRenderer.invoke('orders:create', order),
   cancelOrder: (orderId) => ipcRenderer.invoke('orders:cancel', orderId),
   deleteOrder: (orderId, expectedCardCount) => ipcRenderer.invoke('orders:delete', orderId, expectedCardCount),

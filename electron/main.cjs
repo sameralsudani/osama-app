@@ -123,6 +123,8 @@ function registerHandlers() {
   handle('sales:list', (_event, filters) => database.listSales(filters));
   handle('sales:cards', (_event, saleId) => database.getSaleCards(saleId));
   handle('orders:list', (_event, filters) => database.listOrders(filters));
+  handle('orders:cards', (_event, orderId, pagination) => database.getOrderCards(orderId, pagination));
+  handle('orders:delete-card', (_event, orderId, cardId) => database.deleteOrderCard(orderId, cardId));
   handle('orders:create', (_event, order) => database.createOrder(order));
   handle('orders:cancel', (_event, orderId) => database.cancelOrder(orderId));
   handle('orders:delete', (_event, orderId, expectedCardCount) => database.deleteOrder(orderId, expectedCardCount));

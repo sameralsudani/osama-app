@@ -1,0 +1,52 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import InventoryScreen from './InventoryScreen.jsx';
+import { cards, dashboard, renderIdentifier, t } from './test-helpers.jsx';
+
+function props() {
+  return {
+    t, dashboard, cards, totalCards: 2, renderIdentifier,
+    filters: { search: '', statusFilter: '', categoryFilter: '', setSearch: vi.fn(), setStatusFilter: vi.fn(), setCategoryFilter: vi.fn(), setOffset: vi.fn() },
+    selection: { selectedIds: [], setSelectedIds: vi.fn(), setSaleDialogOpen: vi.fn(), exportSelectedCards: vi.fn(), printingSale: false, setReturningCard: vi.fn() },
+  };
+}
+
+describe('InventoryScreen', () => {
+  it('resets the page when changing search, status or category', () => {
+    const p = props();
+    render(<InventoryScreen {...p} />);
+    fireEvent.change(screen.getByPlaceholderText(t.searchCard), { target: { value: 'serial' } });
+    fireEvent.change(screen.getByLabelText(t.status), { target: { value: 'sold' } });
+    fireEvent.change(screen.getByLabelText(t.category), { target: { value: 'EV1' } });
+    expect(p.filters.setSearch).toHaveBeenCalledWith('serial');
+    expect(p.filters.setStatusFilter).toHaveBeenCalledWith('sold');
+    expect(p.filters.setCategoryFilter).toHaveBeenCalledWith('EV1');
+    expect(p.filters.setOffset).toHaveBeenCalledTimes(3);
+    expect(p.filters.setOffset).toHaveBeenCalledWith(0);
+  });
+
+  it('selects only available cards and returns a sold card', () => {
+    const p = props();
+    render(<InventoryScreen {...p} />);
+    expect(screen.getByLabelText(t.selectCard('CARD-2')).disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText(t.selectAllAvailable));
+    const update = p.selection.setSelectedIds.mock.calls[0][0];
+    expect(update([])).toEqual([1]);
+    fireEvent.click(screen.getByRole('button', { name: t.returnToInventory }));
+    expect(p.selection.setReturningCard).toHaveBeenCalledWith(cards[1]);
+  });
+
+  it('exposes sale and export actions for selected cards', () => {
+    const p = props();
+    p.selection.selectedIds = [1];
+    p.selection.printingSale = true;
+    render(<InventoryScreen {...p} />);
+    fireEvent.click(screen.getByRole('button', { name: t.recordSale }));
+    fireEvent.click(screen.getByRole('button', { name: t.exportCsv }));
+    fireEvent.click(screen.getByRole('button', { name: t.clearSelection }));
+    expect(p.selection.setSaleDialogOpen).toHaveBeenCalledWith(true);
+    expect(p.selection.exportSelectedCards).toHaveBeenCalledWith('csv');
+    expect(p.selection.setSelectedIds).toHaveBeenCalledWith([]);
+    expect(screen.getByRole('button', { name: t.recordSaleAndPrint }).disabled).toBe(true);
+  });
+});

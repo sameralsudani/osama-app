@@ -68,6 +68,12 @@ npm test
 npm run build
 ```
 
+لتشغيل اختبارات واجهات الصفحات فقط:
+
+```bash
+npm run test:screens
+```
+
 لبناء حزمة سطح مكتب للمنصة الحالية (macOS أو Windows أو Linux):
 
 ```bash

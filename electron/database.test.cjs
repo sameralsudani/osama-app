@@ -467,6 +467,77 @@ test('ordinary imports create completed supplier orders per category for newly a
   });
 });
 
+test('lists only linked order cards with pagination and current status', () => {
+  withDatabase((database) => {
+    database.importCards([
+      { serial: '12345678901', pin: '09090909090909', category: 'EV1', expiresOn: '2028-01-01' },
+      { serial: '12345678902', pin: '19191919191919', category: 'EV1', expiresOn: '2028-02-01' },
+      { serial: '12345678903', pin: '29292929292929', category: 'EV2' },
+    ], { batch: 'BATCH-1' });
+    const orders = database.listOrders();
+    const order = orders.find((item) => item.category === 'EV1');
+    database.recordSale({ cardIds: [1], company: 'Buyer', saleDate: '2026-12-01' });
+    const first = database.getOrderCards(order.id, { limit: 1, offset: 0 });
+    const second = database.getOrderCards(order.id, { limit: 1, offset: 1 });
+    assert.equal(first.total, 2);
+    assert.deepEqual(first.cards.map((card) => card.serial), ['12345678902']);
+    assert.deepEqual(second.cards.map((card) => [card.serial, card.status, card.expiresOn]), [
+      ['12345678901', 'sold', '2028-01-01'],
+    ]);
+    assert.deepEqual(database.getOrderCards(order.id, { query: '78901' }).cards.map((card) => card.serial), ['12345678901']);
+    assert.equal(database.getOrderCards(order.id, { query: '12345678903' }).total, 0);
+    assert.equal(database.getOrderCards(order.id, { query: 'CARD-00000002' }).total, 1);
+    assert.equal(database.getOrderCards(orders.find((item) => item.category === 'EV2').id).total, 1);
+    const empty = database.createOrder({ company: 'Supplier', category: 'EV5', quantity: 1, orderDate: '2026-12-01' });
+    assert.deepEqual(database.getOrderCards(empty.id).cards, []);
+    assert.throws(() => database.getOrderCards(999999), /not found/);
+    assert.throws(() => database.getOrderCards('1'), /Invalid supplier order ID/);
+    assert.throws(() => database.getOrderCards(), /Invalid supplier order ID/);
+  });
+});
+
+test('deletes only never-sold order cards and updates the order quantity atomically', () => {
+  withDatabase((database, databasePath) => {
+    database.importCards([
+      { serial: '12345678901', pin: '01234567890123', category: 'EV1' },
+      { serial: '12345678902', pin: '11234567890123', category: 'EV1' },
+      { serial: '12345678903', pin: '21234567890123', category: 'EV1' },
+      { serial: '12345678904', pin: '31234567890123', category: 'EV2' },
+    ]);
+    const orders = database.listOrders();
+    const order = orders.find((item) => item.category === 'EV1');
+    const other = orders.find((item) => item.category === 'EV2');
+    const sale = database.recordSale({ cardIds: [1], company: 'Buyer', saleDate: '2026-12-01' });
+    assert.throws(() => database.deleteOrderCard(order.id, 1), /sales history/);
+    database.returnCard(1);
+    assert.throws(() => database.deleteOrderCard(order.id, 1), /sales history/);
+    assert.throws(() => database.deleteOrderCard(order.id, 4), /not found in this order/);
+    assert.throws(() => database.deleteOrderCard(order.id, 0), /Invalid card ID/);
+    assert.throws(() => database.deleteOrderCard(other.id, 4), /last card/);
+
+    const connection = new Database(databasePath);
+    try {
+      connection.exec("CREATE TRIGGER prevent_order_update BEFORE UPDATE ON supplier_orders BEGIN SELECT RAISE(ABORT, 'update blocked'); END");
+      assert.throws(() => database.deleteOrderCard(order.id, 2), /update blocked/);
+      assert.equal(database.getOrderCards(order.id).total, 3);
+      connection.exec('DROP TRIGGER prevent_order_update');
+    } finally {
+      connection.close();
+    }
+
+    database.deleteOrderCard(order.id, 2);
+    assert.equal(database.listOrders().find((item) => item.id === order.id).quantity, 2);
+    assert.equal(database.getOrderCards(order.id).total, 2);
+    assert.equal(database.getDashboard().total, 3);
+    assert.equal(database.getSaleCards(sale.id).cards.length, 1);
+    database.deleteOrderCard(order.id, 3);
+    assert.equal(database.listOrders().find((item) => item.id === order.id).quantity, 1);
+    assert.throws(() => database.deleteOrderCard(order.id, 1), /sales history/);
+    assert.equal(database.getOrderCards(order.id).total, 1);
+    assert.equal(database.getOrderCards(other.id).total, 1);
+  });
+});
+
 test('migrates existing orders without inventing timestamps and persists new timestamps', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'order-timestamps-'));
   const databasePath = path.join(directory, 'cards.sqlite');

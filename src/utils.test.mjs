@@ -148,6 +148,24 @@ test('imports TXT, CSV and spreadsheets with missing expiration dates', () => {
     ['12345678904,01234567890123,,EV5']);
 });
 
+test('parses metadata-prefixed TXT exports with day-first expiration dates', () => {
+  const text = [
+    '123456789,4,EV5,5000,1234',
+    '12345678901,01234567890123,31/12/2027',
+    '12345678902,11234567890123,29/02/2028',
+    '12345678903,21234567890123,31/02/2028',
+    'invalid,31234567890123,30/12/2027',
+  ].join('\n');
+
+  const { rows, pinLength } = parseUploadedTextFile(`\uFEFF${text}`, 'provider.txt');
+  assert.equal(pinLength, 14);
+  assert.deepEqual(rows, [
+    '12345678901,01234567890123,2027-12-31,EV5',
+    '12345678902,11234567890123,2028-02-29,EV5',
+    '12345678903,21234567890123,,EV5',
+  ]);
+});
+
 test('reads day-month-year expiry dates from SMS voucher content, not message timestamps', () => {
   const rows = [
     ['sender', 'E5K voucher SN: 01234567890123 12345678901 valid until 31-12-2027', '2026-01-11'],

@@ -1,0 +1,46 @@
+import { FiDownload, FiFileText, FiPrinter, FiSearch, FiShoppingBag } from 'react-icons/fi';
+import CardTable from '../components/CardTable.jsx';
+import { PageIntro } from '../components/PageHeadings.jsx';
+import { getCategoryLabel } from '../utils.js';
+
+export default function InventoryScreen({ t, dashboard, cards, totalCards, filters, selection, pagination, renderIdentifier }) {
+  const { search, setSearch, statusFilter, setStatusFilter, categoryFilter, setCategoryFilter, setOffset } = filters;
+  const { selectedIds, setSelectedIds, setSaleDialogOpen, exportSelectedCards, printingSale, setReturningCard } = selection;
+  return (
+    <>
+      <PageIntro title={t.inventoryTitle} description={t.inventoryDescription} eyebrow={t.pageEyebrow} />
+      <section className="panel inventory-panel">
+        <div className="filter-row">
+          <label className="search-field inventory-search">
+            <FiSearch />
+            <input value={search} onChange={(event) => { setSearch(event.target.value); setOffset(0); }} placeholder={t.searchCard} />
+          </label>
+          <select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setOffset(0); }} aria-label={t.status}>
+            <option value="">{t.allStatuses}</option><option value="available">{t.available}</option><option value="sold">{t.sold}</option>
+          </select>
+          <select value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setOffset(0); }} aria-label={t.category}>
+            <option value="">{t.allCategories}</option>
+            {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{getCategoryLabel(item.category)}</option>)}
+          </select>
+        </div>
+        {selectedIds.length > 0 && (
+          <div className="selection-bar">
+            <strong>{t.selectedCards(selectedIds.length)}</strong>
+            <button className="button button-primary" onClick={() => setSaleDialogOpen(true)}><FiShoppingBag /> {t.recordSale}</button>
+            <button className="button button-outline" onClick={() => exportSelectedCards('csv')}><FiDownload /> {t.exportCsv}</button>
+            <button className="button button-outline" onClick={() => exportSelectedCards('txt')}><FiFileText /> {t.exportTxt}</button>
+            <button className="button button-outline" onClick={() => exportSelectedCards('pdf')}><FiPrinter /> {t.exportPdf}</button>
+            <button className="button button-outline" disabled={printingSale} onClick={() => exportSelectedCards('print')}><FiPrinter /> {t.recordSaleAndPrint}</button>
+            <button className="text-button" onClick={() => setSelectedIds([])}>{t.clearSelection}</button>
+          </div>
+        )}
+        {selectedIds.length === 0 && (
+          <div className="list-toolbar"><span>{t.searchResults(totalCards)}</span></div>
+        )}
+        {pagination}
+        <CardTable rows={cards} selectable selection={selectedIds} setSelection={setSelectedIds} onReturn={setReturningCard} renderIdentifier={renderIdentifier} t={t} />
+        {pagination}
+      </section>
+    </>
+  );
+}

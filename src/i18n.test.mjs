@@ -19,6 +19,8 @@ test('known sale validation errors are localized and unknown errors stay visible
   assert.equal(localizeError(new Error('This supplier is inactive. Reactivate it before importing cards.'), 'ar'), 'هذا المورد غير نشط. أعد تفعيله قبل استيراد البطاقات.');
   assert.equal(localizeError(new Error("Error invoking remote method 'orders:delete': Error: Cannot delete an order containing cards with sales history."), 'ar'), 'لا يمكن حذف طلب يحتوي على بطاقات لها سجل مبيعات.');
   assert.equal(localizeError(new Error("Error invoking remote method 'orders:delete': Error: Cannot delete an order containing sold cards. Return them first."), 'ar'), 'لا يمكن حذف طلب يحتوي على بطاقات مباعة. أعدها أولًا إلى المخزون.');
+  assert.equal(localizeError(new Error("Error invoking remote method 'orders:delete-card': Error: Cannot delete a card with sales history."), 'ar'), 'لا يمكن حذف بطاقة لها سجل مبيعات.');
+  assert.equal(localizeError(new Error('Cannot delete the last card in an order. Delete the order instead.'), 'ar'), 'لا يمكن حذف البطاقة الأخيرة في الطلب. احذف الطلب بدلًا من ذلك.');
   assert.equal(localizeError(new Error('A card has an invalid serial, PIN, or expiration date for TXT export.'), 'ar'), 'تحتوي إحدى البطاقات على رقم تسلسلي أو PIN أو تاريخ انتهاء غير صالح لتصدير TXT.');
   assert.equal(localizeError(new Error('Enter a valid serial number (10 or 11 digits).'), 'ar'), 'أدخل رقمًا تسلسليًا صالحًا (10 أو 11 رقمًا).');
   assert.equal(localizeError(new Error('Enter a valid Card ID (CARD-00000001).'), 'ar'), 'أدخل معرّف بطاقة صالحًا بصيغة CARD-00000001.');

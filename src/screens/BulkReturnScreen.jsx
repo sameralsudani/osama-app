@@ -1,0 +1,108 @@
+import { FiRotateCcw, FiSearch } from 'react-icons/fi';
+import CardTable from '../components/CardTable.jsx';
+import { PageIntro } from '../components/PageHeadings.jsx';
+import { getCategoryLabel } from '../utils.js';
+
+export default function BulkReturnScreen({ t, dashboard, cards, loading, savingBulkReturn, state, actions, pagination, renderIdentifier }) {
+  const { returnMethod, returnPrintId, returnSingleIdentifier, returnRangeForm, returnFilters,
+    rangeReturnMode, cardReturnRange, rangeMatches, returnIds } = state;
+  const { setReturnMethod, setReturnSingleIdentifier, setRangeMatches, setReturnFilters, previewReturnRange,
+    setReturnPrintId, updateReturnRangeForm, setPendingRangeReturn, setBulkReturnOpen, setReturnIds } = actions;
+  return (
+    <>
+      <PageIntro title={t.bulkReturnTitle} description={t.bulkReturnDescription} eyebrow={t.pageEyebrow} />
+      <section className="panel inventory-panel">
+        <div className="form-grid">
+          <label>{t.returnMethod}
+            <select aria-label={t.returnMethod} disabled={savingBulkReturn} value={returnMethod} onChange={(event) => {
+              setReturnMethod(event.target.value);
+              setReturnSingleIdentifier('');
+              setRangeMatches(null);
+              setReturnFilters((current) => ({ ...current, range: null, query: '', category: '', offset: 0 }));
+            }}>
+              <option value="selection">{t.selectCardsManually}</option>
+              <option value="range">{t.returnByRange}</option>
+              <option value="singleSerial">{t.returnBySerial}</option>
+              <option value="singleCardId">{t.returnByCardId}</option>
+              <option value="printId">{t.returnByPrintId}</option>
+            </select>
+          </label>
+        </div>
+        {rangeReturnMode ? (
+          <form onSubmit={previewReturnRange}>
+            <fieldset className="form-grid bulk-sale-fields" disabled={savingBulkReturn}>
+              {returnMethod === 'printId' ? (
+                <label>{t.printId}<input required dir="ltr" value={returnPrintId} onChange={(event) => {
+                  setReturnPrintId(event.target.value);
+                  setRangeMatches(null);
+                  setReturnFilters((current) => ({ ...current, range: null, offset: 0 }));
+                }} /></label>
+              ) : returnMethod === 'singleSerial' || returnMethod === 'singleCardId' ? (
+                <label>{returnMethod === 'singleSerial' ? t.serialNumber : t.cardId}
+                  <input required dir="ltr" value={returnSingleIdentifier} onChange={(event) => {
+                    setReturnSingleIdentifier(event.target.value);
+                    setRangeMatches(null);
+                    setReturnFilters((current) => ({ ...current, range: null, offset: 0 }));
+                  }} />
+                </label>
+              ) : (<>
+                <label>{t.rangeIdentifier}
+                  <select aria-label={t.rangeIdentifier} value={returnRangeForm.type} onChange={(event) => updateReturnRangeForm({ type: event.target.value, from: '', to: '' })}>
+                    <option value="serial">{t.serialNumber}</option><option value="cardId">{t.cardId}</option><option value="printId">{t.printId}</option>
+                  </select>
+                </label>
+                <label>{t.rangeFrom}<input required dir="ltr" value={returnRangeForm.from} onChange={(event) => updateReturnRangeForm({ from: event.target.value })} /></label>
+                <label>{t.rangeTo}<input required dir="ltr" value={returnRangeForm.to} onChange={(event) => updateReturnRangeForm({ to: event.target.value })} /></label>
+              </>)}
+            </fieldset>
+            <div className="import-footer">
+              <p>{returnMethod === 'printId' ? t.returnPrintIdNote : returnMethod === 'range' ? t.returnRangeNote : t.returnSingleNote}</p>
+              <button type="submit" className="button button-outline" disabled={loading || savingBulkReturn || (returnMethod === 'printId' ? !returnPrintId.trim() : returnMethod === 'range' ? !returnRangeForm.from.trim() || !returnRangeForm.to.trim() : !returnSingleIdentifier.trim())}>{returnMethod === 'printId' ? t.previewPrintId : returnMethod === 'range' ? t.previewRange : t.previewSingle}</button>
+            </div>
+          </form>
+        ) : (
+          <>
+            <div className="filter-row">
+              <label className="search-field inventory-search">
+                <FiSearch />
+                <input disabled={savingBulkReturn} value={returnFilters.query} placeholder={t.searchCard}
+                  onChange={(event) => setReturnFilters({ ...returnFilters, query: event.target.value, offset: 0 })} />
+              </label>
+              <select aria-label={t.category} disabled={savingBulkReturn} value={returnFilters.category}
+                onChange={(event) => setReturnFilters({ ...returnFilters, category: event.target.value, offset: 0 })}>
+                <option value="">{t.allCategories}</option>
+                {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{getCategoryLabel(item.category)}</option>)}
+              </select>
+            </div>
+            <div className="selection-bar">
+              <strong>{t.selectedCards(returnIds.length)}</strong>
+              <button className="button button-primary" disabled={loading || savingBulkReturn || !returnIds.length} onClick={() => { setPendingRangeReturn(null); setBulkReturnOpen(true); }}>
+                <FiRotateCcw /> {t.returnSelectedCards}
+              </button>
+              <button className="text-button" disabled={savingBulkReturn || !returnIds.length} onClick={() => setReturnIds([])}>{t.clearSelection}</button>
+            </div>
+            <p className="empty-message">{t.bulkReturnSelectionNote}</p>
+          </>
+        )}
+        {rangeReturnMode && cardReturnRange && rangeMatches !== null && (
+          <div className="selection-bar">
+            <strong>{t.rangeMatchCount(rangeMatches.length)}</strong>
+            <button className="button button-primary" disabled={loading || savingBulkReturn || !rangeMatches.length} onClick={() => {
+              setPendingRangeReturn({ range: cardReturnRange, matches: rangeMatches });
+              setBulkReturnOpen(true);
+            }}><FiRotateCcw /> {t.returnAllMatches}</button>
+          </div>
+        )}
+        {rangeReturnMode && (!cardReturnRange || rangeMatches === null) ? (
+          <p className="empty-message">{returnMethod === 'printId' ? t.previewPrintIdFirst : returnMethod === 'range' ? t.previewRangeFirst : t.previewSingleFirst}</p>
+        ) : (
+          <>
+            {pagination}
+            <CardTable rows={cards.filter((card) => card.status === 'sold')} selectable={!rangeReturnMode} returnMode selection={returnIds} setSelection={setReturnIds} loading={loading} savingBulkReturn={savingBulkReturn} renderIdentifier={renderIdentifier} t={t} />
+            {pagination}
+          </>
+        )}
+      </section>
+    </>
+  );
+}

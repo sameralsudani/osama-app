@@ -93,6 +93,10 @@ test('restore IPC cancels safely, blocks conflicting operations, and restarts af
 
     const orderList = await handlers.get('orders:list')(null);
     assert.equal(orderList.find((order) => order.id === pendingOrder.id).linkedCardCount, 0);
+    const importedOrder = orderList.find((order) => order.category === 'EV5');
+    const orderCards = await handlers.get('orders:cards')(null, importedOrder.id, { query: '12345678901' });
+    assert.equal(orderCards.total, 1);
+    await assert.rejects(handlers.get('orders:delete-card')(null, importedOrder.id, orderCards.cards[0].id), /last card/);
     const deleted = await handlers.get('orders:delete')(null, pendingOrder.id, 0);
     assert.equal(deleted.deletedCards, 0);
     const restore = handlers.get('database:restore');
