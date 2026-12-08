@@ -55,4 +55,18 @@ describe('OrdersScreen', () => {
     rerender(<OrdersScreen {...p} preparingPrint />);
     expect(screen.getByText('ORD-26')).toBeTruthy();
   });
+
+  it('returns the orders list to the top when paging or filtering', () => {
+    const p = props();
+    const { container, rerender } = render(<OrdersScreen {...p} />);
+    const scroll = container.querySelector('.orders-table-scroll');
+    scroll.scrollTop = 300;
+    p.pagination.orderPageOffset = 25;
+    rerender(<OrdersScreen {...p} />);
+    expect(scroll.scrollTop).toBe(0);
+    scroll.scrollTop = 300;
+    p.filters.orderSearch = 'ORD';
+    rerender(<OrdersScreen {...p} />);
+    expect(scroll.scrollTop).toBe(0);
+  });
 });

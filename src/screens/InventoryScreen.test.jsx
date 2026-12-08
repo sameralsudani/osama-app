@@ -49,4 +49,17 @@ describe('InventoryScreen', () => {
     expect(p.selection.setSelectedIds).toHaveBeenCalledWith([]);
     expect(screen.getByRole('button', { name: t.recordSaleAndPrint }).disabled).toBe(true);
   });
+
+  it('returns to the top when the page or filters change', () => {
+    const p = props();
+    const { container, rerender } = render(<InventoryScreen {...p} pageOffset={0} pageSize={25} />);
+    const scroll = container.querySelector('.inventory-card-area .table-scroll');
+    scroll.scrollTop = 300;
+    rerender(<InventoryScreen {...p} pageOffset={25} pageSize={25} />);
+    expect(scroll.scrollTop).toBe(0);
+    scroll.scrollTop = 300;
+    p.filters.search = 'serial';
+    rerender(<InventoryScreen {...p} pageOffset={0} pageSize={25} />);
+    expect(scroll.scrollTop).toBe(0);
+  });
 });

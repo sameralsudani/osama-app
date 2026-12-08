@@ -150,6 +150,9 @@ function App() {
   const [savingSale, setSavingSale] = useState(false);
   const [printingSale, setPrintingSale] = useState(false);
   const [bulkSaleForm, setBulkSaleForm] = useState({ category: '', quantity: '', companyId: '', source: '', saleDate: today(), exportFormat: 'txt' });
+  const [bulkSaleRows, setBulkSaleRows] = useState([{ id: 1, category: '', quantity: '' }]);
+  const nextBulkSaleRow = useRef(2);
+  const bulkSaleBusy = useRef(false);
   const [savingBulkSale, setSavingBulkSale] = useState(false);
   const [returningCard, setReturningCard] = useState(null);
   const [savingReturn, setSavingReturn] = useState(false);
@@ -792,7 +795,8 @@ function App() {
 
   const submitBulkSale = async (event) => {
     event.preventDefault();
-    if (savingBulkSale) return;
+    if (bulkSaleBusy.current) return;
+    bulkSaleBusy.current = true;
     setSavingBulkSale(true);
     try {
       if (typeof window.cardApp.recordBulkSale !== 'function') throw new Error(t.bulkSaleRestart);
@@ -808,6 +812,62 @@ function App() {
       console.error('Unable to record bulk card sale', error);
       flash('error', t.saleFailed(localizeError(error, language)));
     } finally {
+      bulkSaleBusy.current = false;
+      setSavingBulkSale(false);
+    }
+  };
+
+  const exportBulkRow = async (row) => {
+    if (bulkSaleBusy.current) return;
+    bulkSaleBusy.current = true;
+    setSavingBulkSale(true);
+    try {
+      if (typeof window.cardApp?.recordBulkSale !== 'function') throw new Error(t.bulkSaleRestart);
+      const { sale, cards: soldCards } = await window.cardApp.recordBulkSale({
+        category: row.category, quantity: Number(row.quantity), companyId: Number(bulkSaleForm.companyId),
+        source: bulkSaleForm.source, saleDate: bulkSaleForm.saleDate, exportFormat: 'txt',
+      });
+      setBulkSaleRows((current) => current.filter((item) => item.id !== row.id));
+      const soldIds = new Set(soldCards.map((card) => card.id));
+      setSelectedIds((current) => current.filter((id) => !soldIds.has(id)));
+      await loadData();
+      await exportSaleFile('txt', sale, soldCards);
+    } catch (error) {
+      console.error('Unable to record bulk card sale', error);
+      flash('error', t.saleFailed(localizeError(error, language)));
+    } finally {
+      bulkSaleBusy.current = false;
+      setSavingBulkSale(false);
+    }
+  };
+
+  const exportAllBulkRows = async (event) => {
+    event.preventDefault();
+    if (bulkSaleBusy.current) return;
+    bulkSaleBusy.current = true;
+    setSavingBulkSale(true);
+    try {
+      if (typeof window.cardApp?.exportBulkSalesTxt !== 'function') throw new Error(t.bulkExportAllRestart);
+      const result = await window.cardApp.exportBulkSalesTxt({
+        rows: bulkSaleRows.map(({ category, quantity }) => ({ category, quantity: Number(quantity) })),
+        companyId: Number(bulkSaleForm.companyId), source: bulkSaleForm.source, saleDate: bulkSaleForm.saleDate,
+      });
+      if (result.canceled) return;
+      setBulkSaleRows([]);
+      const soldIds = new Set(result.results.flatMap((item) => item.cardIds));
+      setSelectedIds((current) => current.filter((id) => !soldIds.has(id)));
+      await loadData();
+      const failed = result.results.filter((item) => item.error);
+      if (failed.length) {
+        flash('error', t.bulkExportAllFailed(failed.map((item) => `${item.sale.fileNumber}: ${item.filePath} — ${item.error}`).join('; ')));
+      } else {
+        flash('success', t.bulkExportAllSaved(result.results.length, result.directory));
+      }
+    } catch (error) {
+      console.error('Unable to export multiple card sales', error);
+      flash('error', t.bulkExportAllError(localizeError(error, language)));
+    } finally {
+      bulkSaleBusy.current = false;
       setSavingBulkSale(false);
     }
   };
@@ -1017,7 +1077,7 @@ function App() {
           </div>
         </header>
 
-        <div className={`page-content${activePage === 'inventory' || isBulkReturn ? ' inventory-page' : ''}${activePage === 'orders' ? ' orders-page' : ''}`}>
+        <div className={`page-content${activePage === 'inventory' || isBulkReturn ? ' inventory-page' : ''}${activePage === 'inventory' || (isBulkReturn && (!rangeReturnMode || (cardReturnRange && rangeMatches !== null))) ? ' inventory-list-page' : ''}${activePage === 'orders' ? ' orders-page' : ''}${activePage === 'sales' ? ' sales-page' : ''}`}>
           {automaticBackup && <div className={`notice automatic-backup-notice ${automaticBackup.error || automaticBackup.restartRequired ? 'error' : automaticBackup.directory ? 'success' : 'warning'}`} role="status">
             <span>{automaticBackup.restartRequired ? t.backupRestart
               : automaticBackup.error ? t.automaticBackupFailed(automaticBackup.error)
@@ -1028,7 +1088,7 @@ function App() {
               {automaticBackup.directory ? t.automaticBackupChangeFolder : t.automaticBackupChooseFolder}
             </button>}
           </div>}
-          {notice && <div className={`notice ${notice.type}`} role="status"><span>{notice.text}</span><button onClick={() => setNotice(null)} aria-label={t.closeNotice}><FiX /></button></div>}
+          {notice && !(activePage === 'sales' && selectedSaleRecord) && <div className={`notice ${notice.type}`} role="status"><span>{notice.text}</span><button onClick={() => setNotice(null)} aria-label={t.closeNotice}><FiX /></button></div>}
           {loading && <div className="loading-bar" aria-label={t.loading} />}
           {activePage === 'home' && <DashboardScreen t={t} dashboard={dashboard} sales={sales}
             onOpenSale={(id) => { setActivePage('sales'); openSaleDetails(id); }} onReset={resetDatabase}
@@ -1036,13 +1096,18 @@ function App() {
           {activePage === 'inventory' && <InventoryScreen t={t} dashboard={dashboard} cards={cards} totalCards={totalCards}
             filters={{ search, setSearch, statusFilter, setStatusFilter, categoryFilter, setCategoryFilter, setOffset }}
             selection={{ selectedIds, setSelectedIds, setSaleDialogOpen, exportSelectedCards, printingSale, setReturningCard }}
-            pagination={inventoryPagination} renderIdentifier={renderIdentifier} />}
+            pagination={inventoryPagination} pageOffset={cardOffset} pageSize={cardPageSize} renderIdentifier={renderIdentifier} />}
           {activePage === 'categories' && <CategoriesScreen t={t} language={language} categories={categories}
             onSave={saveCategory} onSetDeleted={setCategoryDeleted} />}
           {activePage === 'companies' && <CompaniesScreen t={t} language={language} companies={companies}
             loading={loadingCompanies} onSave={saveCompany} onRetry={loadCompanies} />}
           {activePage === 'bulkSale' && <BulkSaleScreen t={t} dashboard={dashboard} companies={companies} form={bulkSaleForm} setForm={setBulkSaleForm}
-            onSubmit={submitBulkSale} onManageCompanies={() => setActivePage('companies')} saving={savingBulkSale} loading={loading || loadingCompanies} />}
+            onSubmit={submitBulkSale} onManageCompanies={() => setActivePage('companies')} saving={savingBulkSale} loading={loading || loadingCompanies}
+            rows={bulkSaleRows} setRows={setBulkSaleRows} addRow={() => {
+              const id = nextBulkSaleRow.current++;
+              setBulkSaleRows((current) => [...current, { id, category: '', quantity: '' }]);
+            }}
+            onExportRow={exportBulkRow} onExportAll={exportAllBulkRows} />}
           {isBulkReturn && <BulkReturnScreen t={t} dashboard={dashboard} cards={cards} loading={loading} savingBulkReturn={savingBulkReturn}
             state={{ returnMethod, returnPrintId, returnSingleIdentifier, returnRangeForm, returnFilters, rangeReturnMode, cardReturnRange, rangeMatches, returnIds }}
             actions={{ setReturnMethod, setReturnSingleIdentifier, setRangeMatches, setReturnFilters, previewReturnRange, setReturnPrintId,
@@ -1067,8 +1132,9 @@ function App() {
             pagination={{ salesPageOffset, salesPageSize, setSalesOffset, setSalesPageSize, saleCardsPageOffset, saleCardsPageSize, setSaleCardsOffset, setSaleCardsPageSize }}
             details={{ selectedSale, setSelectedSale, selectedSaleRecord, saleCategories, saleCategory, setSaleCategory, visibleSaleCards }}
             preparingPrint={preparingPrint} printingSale={printingSale} renderIdentifier={renderIdentifier}
+            notice={notice} dismissNotice={() => setNotice(null)}
             openSaleDetails={openSaleDetails} saveCardsFile={saveCardsFile} printSaleCards={printSaleCards} />}
-          {activePage === 'reports' && <ReportsScreen t={t} sales={sales} fromDate={fromDate} toDate={toDate}
+          {activePage === 'reports' && <ReportsScreen t={t} direction={direction} sales={sales} fromDate={fromDate} toDate={toDate} preparingPrint={preparingPrint}
             onFromDateChange={(value) => setSaleDateFilter(setFromDate, value)}
             onToDateChange={(value) => setSaleDateFilter(setToDate, value)}
             onClearDates={() => { setFromDate(''); setToDate(''); }}

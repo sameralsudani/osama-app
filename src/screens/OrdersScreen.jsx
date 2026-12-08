@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { FiDownload, FiSearch, FiTrash2, FiUploadCloud } from 'react-icons/fi';
 import ListPagination from '../components/ListPagination.jsx';
 import SearchableSelect from '../components/SearchableSelect.jsx';
@@ -7,6 +8,10 @@ import { formatOrderDate, getCategoryLabel } from '../utils.js';
 export default function OrdersScreen({ t, direction, orders, suppliers, filters, pagination, loadingOrders, savingOrder, preparingPrint, renderIdentifier, onImport, openOrderAction, setPreviewOrder, exportOrderSummary }) {
   const { orderSearch, setOrderSearch, orderStatus, setOrderStatus, orderSupplier, setOrderSupplier } = filters;
   const { orderPageOffset, orderPageSize, setOrderOffset, setOrderPageSize } = pagination;
+  const ordersScroll = useRef(null);
+  useEffect(() => {
+    if (ordersScroll.current) ordersScroll.current.scrollTop = 0;
+  }, [orderPageOffset, orderPageSize, orderSearch, orderStatus, orderSupplier]);
   return (
     <>
       <PageIntro title={t.ordersTitle} description={t.ordersDescription} eyebrow={t.pageEyebrow} />
@@ -24,7 +29,7 @@ export default function OrdersScreen({ t, direction, orders, suppliers, filters,
           <button className="button button-primary" onClick={onImport}><FiUploadCloud />{t.navImport}</button>
         </div>
         {loadingOrders && <div className="loading-bar" aria-label={t.loading} />}
-        <div className="table-scroll">
+        <div className="table-scroll orders-table-scroll" ref={ordersScroll}>
           <table className="data-table">
             <thead><tr><th scope="col" aria-label={t.rowNumber}>#</th><th>{t.orderNumber}</th><th>{t.supplierCompany}</th><th>{t.category}</th><th>{t.quantity}</th><th>{t.orderDate}</th><th>{t.batch}</th><th>{t.status}</th><th>{t.action}</th></tr></thead>
             <tbody>

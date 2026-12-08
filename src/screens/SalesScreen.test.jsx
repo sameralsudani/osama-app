@@ -1,7 +1,9 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import App from '../App.jsx';
+import { messages } from '../i18n.js';
 import SalesScreen from './SalesScreen.jsx';
-import { cards, chooseOption, renderIdentifier, sales, t } from './test-helpers.jsx';
+import { cards, categories, chooseOption, dashboard, renderIdentifier, sales, t } from './test-helpers.jsx';
 
 function props() {
   return {
@@ -20,20 +22,62 @@ function props() {
 }
 
 describe('SalesScreen', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
   it('opens sale details and routes category-specific export and print actions', () => {
     const p = props();
     render(<SalesScreen {...p} />);
+    const dialog = screen.getByRole('dialog', { name: /Buyer A.*PRINT-1/ });
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    expect(within(dialog).getByText(cards[0].serial)).toBeTruthy();
     const saleRow = screen.getByText('PRINT-2').closest('tr');
     fireEvent.click(within(saleRow).getByRole('button', { name: t.viewDetails }));
-    chooseOption(screen.getByLabelText(t.saleCategory), '2000IQD');
-    fireEvent.click(screen.getByRole('button', { name: `${t.export} CSV` }));
-    fireEvent.click(screen.getByRole('button', { name: t.printCards }));
-    fireEvent.click(screen.getByRole('button', { name: t.close }));
+    chooseOption(within(dialog).getByLabelText(t.saleCategory), '2000IQD');
+    fireEvent.click(within(dialog).getByRole('button', { name: `${t.export} CSV` }));
+    fireEvent.click(within(dialog).getByRole('button', { name: t.printCards }));
+    fireEvent.click(within(dialog).getByRole('button', { name: t.close }));
     expect(p.openSaleDetails).toHaveBeenCalledWith(2);
     expect(p.details.setSaleCategory).toHaveBeenCalledWith('EV2');
     expect(p.pagination.setSaleCardsOffset).toHaveBeenCalledWith(0);
     expect(p.saveCardsFile).toHaveBeenCalledWith('csv', cards, sales[0]);
     expect(p.printSaleCards).toHaveBeenCalledWith(sales[0], 'EV1');
+    expect(p.details.setSelectedSale).toHaveBeenCalledWith(null);
+  });
+
+  it('opens a modal, keeps keyboard focus inside, and returns focus on close', () => {
+    const p = props();
+    p.details.selectedSale = null;
+    p.details.selectedSaleRecord = null;
+    const { rerender } = render(<SalesScreen {...p} />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const trigger = within(screen.getByText('PRINT-1').closest('tr')).getByRole('button', { name: t.viewDetails });
+    fireEvent.click(trigger);
+    expect(p.openSaleDetails).toHaveBeenCalledWith(1);
+    p.details.selectedSale = 1;
+    p.details.selectedSaleRecord = sales[0];
+    rerender(<SalesScreen {...p} />);
+    const dialog = screen.getByRole('dialog');
+    const close = within(dialog).getByRole('button', { name: t.close });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(close);
+    close.focus();
+    fireEvent.keyDown(close, { key: 'Escape' });
+    expect(p.details.setSelectedSale).toHaveBeenCalledWith(null);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('closes on backdrop click without closing when clicking inside', () => {
+    const p = props();
+    render(<SalesScreen {...p} />);
+    const dialog = screen.getByRole('dialog');
+    fireEvent.mouseDown(dialog);
+    expect(p.details.setSelectedSale).not.toHaveBeenCalled();
+    fireEvent.mouseDown(dialog.parentElement);
     expect(p.details.setSelectedSale).toHaveBeenCalledWith(null);
   });
 
@@ -59,6 +103,34 @@ describe('SalesScreen', () => {
     expect(p.printSaleCards).toHaveBeenCalledWith(sales[0], undefined);
   });
 
+  it('returns the sales list to the top when paging or filtering', () => {
+    const p = props();
+    const { container, rerender } = render(<SalesScreen {...p} />);
+    const scroll = container.querySelector('.sales-table-scroll');
+    scroll.scrollTop = 300;
+    p.pagination.salesPageOffset = 25;
+    rerender(<SalesScreen {...p} />);
+    expect(scroll.scrollTop).toBe(0);
+    scroll.scrollTop = 300;
+    p.filters.salesSearch = 'Buyer';
+    rerender(<SalesScreen {...p} />);
+    expect(scroll.scrollTop).toBe(0);
+  });
+
+  it('returns the sale cards to the top when paging or changing category', () => {
+    const p = props();
+    const { container, rerender } = render(<SalesScreen {...p} />);
+    const scroll = container.querySelector('.sale-detail-list .table-scroll');
+    scroll.scrollTop = 300;
+    p.pagination.saleCardsPageOffset = 25;
+    rerender(<SalesScreen {...p} />);
+    expect(scroll.scrollTop).toBe(0);
+    scroll.scrollTop = 300;
+    p.details.saleCategory = 'EV2';
+    rerender(<SalesScreen {...p} />);
+    expect(scroll.scrollTop).toBe(0);
+  });
+
   it('renders all sale and card rows for print while keeping the on-screen page limited', () => {
     const p = props();
     p.sales = Array.from({ length: 26 }, (_, index) => ({ ...sales[0], id: index + 1, fileNumber: `FILE-${index + 1}` }));
@@ -69,5 +141,26 @@ describe('SalesScreen', () => {
     rerender(<SalesScreen {...p} preparingPrint />);
     expect(screen.getByText('FILE-26')).toBeTruthy();
     expect(screen.getByText('ID-26')).toBeTruthy();
+  });
+
+  it('shows print errors inside the open sale details popup', async () => {
+    const ar = messages.ar;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubGlobal('cardApp', {
+      getDashboard: vi.fn().mockResolvedValue(dashboard),
+      listCards: vi.fn().mockResolvedValue({ cards: [], total: 0 }),
+      listSales: vi.fn().mockResolvedValue(sales),
+      listCategories: vi.fn().mockResolvedValue(categories),
+      getSaleCards: vi.fn().mockResolvedValue({ sale: sales[0], cards: [cards[0]] }),
+      printSaleCategory: vi.fn().mockRejectedValue(new Error('Printer unavailable')),
+      getVersion: vi.fn().mockResolvedValue('1.0.0'),
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: ar.navSales }));
+    const saleRow = (await screen.findByText('PRINT-1')).closest('tr');
+    fireEvent.click(within(saleRow).getByRole('button', { name: ar.viewDetails }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: ar.printCards }));
+    expect(await within(dialog).findByText(/Printer unavailable/)).toBeTruthy();
   });
 });

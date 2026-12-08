@@ -5,6 +5,7 @@ const { createDatabase } = require('./database.cjs');
 const { createBackup, createVerifiedBackup, restoreBackup } = require('./backup.cjs');
 const { createAutomaticBackupManager } = require('./automatic-backup.cjs');
 const { buildCardPdfHtml } = require('./card-pdf.cjs');
+const { formatCardTxt, txtFileName } = require('./card-txt.mjs');
 
 let mainWindow;
 let database;
@@ -15,6 +16,7 @@ let activeOperations = 0;
 let automaticBackup;
 let automaticBackupTimer;
 let nextAutomaticAttempt = 0;
+let bulkExportInProgress = false;
 
 function publishAutomaticBackupStatus() {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -83,7 +85,7 @@ function createWindow() {
   });
 
   mainWindow.on('close', (event) => {
-    if (restoreInProgress || resetInProgress || backupInProgress) event.preventDefault();
+    if (restoreInProgress || resetInProgress || backupInProgress || bulkExportInProgress) event.preventDefault();
   });
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   if (app.isPackaged) {
@@ -118,6 +120,42 @@ function registerHandlers() {
   );
   handle('cards:sell', (_event, sale) => database.recordSale(sale));
   handle('cards:bulk-sell', (_event, sale) => database.recordBulkSale(sale));
+  handle('sales:bulk-export-txt', async (_event, request) => {
+    if (bulkExportInProgress) throw new Error('A bulk export is already in progress.');
+    bulkExportInProgress = true;
+    try {
+      const selection = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory', 'createDirectory'] });
+      if (selection.canceled) return { canceled: true };
+      if (selection.filePaths.length !== 1) throw new Error('No export folder was selected.');
+      const directory = selection.filePaths[0];
+      const categoryLabels = Object.fromEntries(database.listCategories().map(({ code, label }) => [code, label]));
+      const exportDate = new Date();
+      const sales = database.recordBulkSales(request);
+      const results = [];
+      for (const { sale, cards } of sales) {
+        const fileName = txtFileName(cards, sale.company, exportDate, categoryLabels);
+        let filePath = path.join(directory, fileName);
+        try {
+          const contents = formatCardTxt(cards);
+          for (let suffix = 0; ; suffix += 1) {
+            filePath = path.join(directory, suffix ? `${fileName.slice(0, -4)}_${suffix}.txt` : fileName);
+            try {
+              await fs.writeFile(filePath, contents, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+              break;
+            } catch (error) {
+              if (error.code !== 'EEXIST' || suffix >= 9999) throw error;
+            }
+          }
+          results.push({ sale, filePath, cardIds: cards.map((card) => card.id) });
+        } catch (error) {
+          results.push({ sale, filePath, cardIds: cards.map((card) => card.id), error: error.message });
+        }
+      }
+      return { canceled: false, directory, results };
+    } finally {
+      bulkExportInProgress = false;
+    }
+  });
   handle('cards:return', (_event, cardId) => database.returnCard(cardId));
   handle('cards:bulk-return', (_event, cardIds) => database.returnCards(cardIds));
   handle('cards:return-range', (_event, request) => database.returnCardsByRange(request));
@@ -413,7 +451,7 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 app.on('before-quit', (event) => {
-  if (restoreInProgress || resetInProgress || backupInProgress) {
+  if (restoreInProgress || resetInProgress || backupInProgress || bulkExportInProgress) {
     event.preventDefault();
     return;
   }

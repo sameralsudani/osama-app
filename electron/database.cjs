@@ -668,6 +668,13 @@ function createDatabase(databasePath) {
     return { sale: { ...sale, source: String(source ?? '').trim() }, cards: getSaleCards(sale.id).cards };
   });
 
+  const createBulkSales = db.transaction(({ rows, companyId, source, saleDate }) => {
+    if (!Array.isArray(rows) || !rows.length) throw new Error('Add at least one sale.');
+    return rows.map(({ category, quantity }) => createBulkSale({
+      category, quantity, companyId, source, saleDate, exportFormat: 'txt',
+    }));
+  });
+
   const returnCards = db.transaction((cardIds) => {
     if (!Array.isArray(cardIds) || !cardIds.length ||
         cardIds.some((id) => !Number.isSafeInteger(id) || id < 1)) {
@@ -735,9 +742,9 @@ function createDatabase(databasePath) {
       conditions.push(`(
         c.serial LIKE @query OR c.pin LIKE @query OR
         ${CARD_ID_SQL} LIKE @query OR COALESCE(s.file_number, '') LIKE @query OR
-        EXISTS (
-          SELECT 1 FROM sale_cards sc JOIN sales history ON history.id = sc.sale_id
-          WHERE sc.card_id = c.id AND history.file_number LIKE @query
+        c.id IN (
+          SELECT sc.card_id FROM sale_cards sc JOIN sales history ON history.id = sc.sale_id
+          WHERE history.file_number LIKE @query
         )
       )`);
       params.query = `%${query.trim()}%`;
@@ -911,6 +918,7 @@ function createDatabase(databasePath) {
     listSales,
     recordSale: (sale) => createSale(sale),
     recordBulkSale: (sale) => createBulkSale.immediate(sale),
+    recordBulkSales: (sales) => createBulkSales.immediate(sales),
     returnCard: (cardId) => returnCard.immediate(cardId),
     returnCards: (cardIds) => returnCards.immediate(cardIds),
     returnCardsByRange: (request) => returnCardsByRange.immediate(request),

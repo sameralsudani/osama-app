@@ -2,6 +2,8 @@
 /* eslint-disable no-undef */
 import * as XLSX from 'xlsx';
 import defaultCategoryTags from '../electron/assets/category-tags.json' with { type: 'json' };
+import { filePart, formatLocalDateTime, txtFileName as buildTxtFileName } from '../electron/card-txt.mjs';
+export { filePart, formatCardTxt, formatLocalDateTime } from '../electron/card-txt.mjs';
 
 let categoryTags = defaultCategoryTags;
 let categoryAliases = [];
@@ -18,14 +20,6 @@ export const today = () => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 };
 
-export const formatLocalDateTime = (timestamp, periods = { am: 'AM', pm: 'PM' }) => {
-  const date = new Date(timestamp);
-  if (!Number.isFinite(date.getTime())) throw new Error('Invalid order creation time.');
-  const part = (value) => String(value).padStart(2, '0');
-  const hour = date.getHours();
-  return `${date.getFullYear()}-${part(date.getMonth() + 1)}-${part(date.getDate())} ${part(hour % 12 || 12)}:${part(date.getMinutes())}:${part(date.getSeconds())} ${hour < 12 ? periods.am : periods.pm}`;
-};
-
 export const formatOrderDate = (orderDate, createdAtUtc, periods) =>
   createdAtUtc ? formatLocalDateTime(createdAtUtc, periods) : orderDate;
 
@@ -33,17 +27,6 @@ export const maskPin = (pin) => {
   const value = String(pin ?? '');
   return '*'.repeat(Math.max(0, value.length - 4)) + value.slice(-4);
 };
-
-export const formatCardTxt = (cards) => cards.map((card) => {
-  const serial = String(card.serial ?? '');
-  const pin = String(card.pin ?? '');
-  const expiresOn = String(card.expiresOn ?? '');
-  if (!/^\d{10,11}$/.test(serial) || !/^\d{13,18}$/.test(pin) ||
-      (expiresOn && !/^\d{4}-\d{2}-\d{2}$/.test(expiresOn))) {
-    throw new Error('A card has an invalid serial, PIN, or expiration date for TXT export.');
-  }
-  return `${serial},${pin},${expiresOn}`;
-}).join('\n');
 
 export const cardExportRows = (cards, sale = {}) => cards.map((card) => ({
   SerialNumber: card.serial,
@@ -241,17 +224,12 @@ export const getCategoryTag = (category) =>
 
 export const getCategoryLabel = (category) => getCategoryTag(category) || category;
 
-export const filePart = (value) =>
-  String(value || '').trim().replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, '_') || 'cards';
-
 export const hasSingleCardCategory = (cards) =>
   cards.length > 0 && typeof cards[0].category === 'string' && cards[0].category.trim() !== '' &&
   cards.every((card) => card.category === cards[0].category);
 
 export function txtFileName(cards, company, date = new Date()) {
-  const categories = [...new Set(cards.map((card) => getCategoryLabel(card.category)))];
-  const timestamp = formatLocalDateTime(date).replaceAll(' ', '_').replaceAll(':', '-');
-  return [filePart(company), ...categories.map(filePart), cards.length, timestamp].join('_') + '.txt';
+  return buildTxtFileName(cards, company, date, categoryTags);
 }
 
 export function pdfFileName(cards, company, date = new Date()) {

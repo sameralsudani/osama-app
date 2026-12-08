@@ -255,6 +255,124 @@ test('reset IPC requires confirmation and a verified backup, preserves settings,
   }
 });
 
+test('multiple TXT exports cancel safely, validate stock atomically, and report individual file failures', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'card-multi-export-'));
+  const database = createDatabase(path.join(directory, 'cards.sqlite'));
+  try {
+    database.importCards([
+      { serial: '12345678901', pin: '01234567890123', category: 'EV1' },
+      { serial: '12345678902', pin: '01234567890124', category: 'EV1' },
+      { serial: '12345678903', pin: '01234567890125', category: 'EV1' },
+      { serial: '12345678904', pin: '01234567890126', category: 'EV1' },
+      { serial: '12345678905', pin: '01234567890127', category: 'EV2' },
+      { serial: '12345678906', pin: '01234567890128', category: 'EV1' },
+      { serial: '12345678907', pin: '01234567890129', category: 'EV2' },
+    ]);
+    database.saveCategory({ code: 'EV1', label: 'Custom 1000', isNew: false });
+    const company = database.saveCompany({ name: 'Buyer' });
+    const handlers = new Map();
+    const appEvents = new Map();
+    let openDialog = async () => ({ canceled: true, filePaths: [] });
+    let failWrite = false;
+    let resolveReady;
+    const ready = new Promise((resolve) => { resolveReady = resolve; });
+    class Window {
+      constructor() { this.webContents = { setWindowOpenHandler() {}, send() {} }; resolveReady(); }
+      on() {}
+      isDestroyed() { return false; }
+      loadFile() {}
+      static getAllWindows() { return []; }
+    }
+    const app = {
+      isPackaged: true, requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(),
+      on: (name, handler) => appEvents.set(name, handler), setName() {}, getPath: () => directory,
+    };
+    const electron = {
+      app, BrowserWindow: Window, ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
+      dialog: { showOpenDialog: () => openDialog() },
+    };
+    const mainPath = path.join(__dirname, 'main.cjs');
+    const mainRequire = createRequire(mainPath);
+    vm.runInNewContext(fs.readFileSync(mainPath, 'utf8'), {
+      require: (id) => {
+        if (id === 'electron') return electron;
+        if (id === './database.cjs') return { createDatabase: () => database };
+        if (id === 'node:fs/promises') return {
+          writeFile: async (...args) => {
+            if (failWrite) { failWrite = false; throw new Error('Disk unavailable'); }
+            return fs.promises.writeFile(...args);
+          },
+        };
+        if (id === './automatic-backup.cjs') return {
+          createAutomaticBackupManager: () => ({ load: async () => {}, run: async () => {}, status: () => ({}) }),
+        };
+        return mainRequire(id);
+      },
+      __dirname, process, Buffer, console, setInterval: () => 1, clearInterval() {},
+      Date: class extends Date { constructor() { super(2026, 11, 8, 14, 56, 1); } },
+    }, { filename: mainPath });
+    await ready;
+    const exportAll = handlers.get('sales:bulk-export-txt');
+    const request = {
+      companyId: company.id, source: '', saleDate: '2026-12-01',
+      rows: [{ category: 'EV1', quantity: 1 }, { category: 'EV1', quantity: 1 }],
+    };
+    assert.equal((await exportAll(null, request)).canceled, true);
+    assert.equal(database.listSales().length, 0);
+
+    let finishPicker;
+    openDialog = () => new Promise((resolve) => { finishPicker = resolve; });
+    const pending = exportAll(null, request);
+    await assert.rejects(exportAll(null, request), /already in progress/);
+    let prevented = false;
+    appEvents.get('before-quit')({ preventDefault: () => { prevented = true; } });
+    assert.equal(prevented, true);
+    finishPicker({ canceled: true, filePaths: [] });
+    await pending;
+
+    openDialog = async () => ({ canceled: false, filePaths: [directory] });
+    await assert.rejects(exportAll(null, { ...request, rows: [
+      { category: 'EV1', quantity: 4 }, { category: 'EV1', quantity: 2 },
+    ] }), /Not enough available cards/);
+    assert.equal(database.listSales().length, 0);
+    assert.deepEqual(fs.readdirSync(directory).filter((name) => name.endsWith('.txt')), []);
+
+    const baseName = 'Buyer_Custom_1000_1_2026-12-08_02-56-01_PM';
+    const existing = path.join(directory, `${baseName}.txt`);
+    fs.writeFileSync(existing, 'existing file');
+    const result = await exportAll(null, request);
+    assert.equal(result.canceled, false);
+    assert.equal(result.results.length, 2);
+    assert.equal(fs.readFileSync(existing, 'utf8'), 'existing file');
+    assert.equal(path.basename(result.results[0].filePath), `${baseName}_1.txt`);
+    assert.equal(path.basename(result.results[1].filePath), `${baseName}_2.txt`);
+    assert.equal(fs.readFileSync(result.results[0].filePath, 'utf8'), '12345678901,01234567890123,');
+    assert.equal(fs.readFileSync(result.results[1].filePath, 'utf8'), '12345678902,01234567890124,');
+    assert.equal(result.results[1].error, undefined);
+    assert.equal(database.listSales().length, 2);
+    assert.deepEqual(Array.from(result.results, (item) => item.cardIds[0]), [1, 2]);
+
+    failWrite = true;
+    const last = await exportAll(null, request);
+    assert.equal(last.results[0].error, 'Disk unavailable');
+    assert.equal(last.results[0].sale.fileNumber, 'P-20261201-00003');
+    assert.equal(path.basename(last.results[1].filePath), `${baseName}_3.txt`);
+    assert.equal(fs.readFileSync(last.results[1].filePath, 'utf8'), '12345678904,01234567890126,');
+    assert.equal(database.listSales().length, 4);
+
+    const different = await exportAll(null, { ...request, rows: [
+      { category: 'EV1', quantity: 1 }, { category: 'EV2', quantity: 2 },
+    ] });
+    assert.equal(path.basename(different.results[0].filePath), `${baseName}_4.txt`);
+    assert.equal(path.basename(different.results[1].filePath), 'Buyer_2000IQD_2_2026-12-08_02-56-01_PM.txt');
+    assert.equal(fs.readFileSync(different.results[1].filePath, 'utf8'),
+      '12345678905,01234567890127,\n12345678907,01234567890129,');
+  } finally {
+    database.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('PDF export and sale printing use receipt pages and reject invalid output', async () => {
   const handlers = new Map();
   const writes = [];

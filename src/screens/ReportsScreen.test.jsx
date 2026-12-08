@@ -26,4 +26,27 @@ describe('ReportsScreen', () => {
     expect(onClearDates).toHaveBeenCalledOnce();
     expect(screen.getByText(t.noSalesInPeriod)).toBeTruthy();
   });
+
+  it('paginates history, resets after date changes, and prints every filtered sale', () => {
+    const history = Array.from({ length: 31 }, (_, index) => ({
+      ...sales[0], id: index + 1, fileNumber: `FILE-${index + 1}`,
+    }));
+    const onOpenSale = vi.fn();
+    const props = { t, direction: 'ltr', sales: history, fromDate: '', toDate: '', onOpenSale };
+    const { container, rerender } = render(<ReportsScreen {...props} />);
+    const scroll = container.querySelector('.report-history-scroll');
+    const pagination = screen.getByRole('navigation', { name: t.salesPagination });
+    expect(within(scroll).getByText('FILE-1')).toBeTruthy();
+    expect(within(scroll).queryByText('FILE-26')).toBeNull();
+    scroll.scrollTop = 300;
+    fireEvent.click(within(pagination).getByRole('button', { name: t.nextPage }));
+    expect(scroll.scrollTop).toBe(0);
+    expect(within(scroll).getByText('FILE-26')).toBeTruthy();
+    fireEvent.click(within(scroll).getAllByRole('button', { name: t.openFile })[0]);
+    expect(onOpenSale).toHaveBeenCalledWith(26);
+    rerender(<ReportsScreen {...props} fromDate="2026-01-01" />);
+    expect(within(scroll).getByText('FILE-1')).toBeTruthy();
+    rerender(<ReportsScreen {...props} preparingPrint />);
+    expect(within(container.querySelector('.report-history .print-only')).getByText('FILE-31')).toBeTruthy();
+  });
 });

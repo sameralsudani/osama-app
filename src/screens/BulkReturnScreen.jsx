@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { FiRotateCcw, FiSearch } from 'react-icons/fi';
 import CardTable from '../components/CardTable.jsx';
 import SearchableSelect from '../components/SearchableSelect.jsx';
@@ -9,10 +10,16 @@ export default function BulkReturnScreen({ t, dashboard, cards, loading, savingB
     rangeReturnMode, cardReturnRange, rangeMatches, returnIds } = state;
   const { setReturnMethod, setReturnSingleIdentifier, setRangeMatches, setReturnFilters, previewReturnRange,
     setReturnPrintId, updateReturnRangeForm, setPendingRangeReturn, setBulkReturnOpen, setReturnIds } = actions;
+  const cardArea = useRef(null);
+  const showTable = !rangeReturnMode || (cardReturnRange && rangeMatches !== null);
+  useEffect(() => {
+    const scroll = cardArea.current?.querySelector('.table-scroll');
+    if (scroll) scroll.scrollTop = 0;
+  }, [returnFilters.offset, returnFilters.pageSize, returnFilters.query, returnFilters.category, returnMethod, cardReturnRange]);
   return (
     <>
       <PageIntro title={t.bulkReturnTitle} description={t.bulkReturnDescription} eyebrow={t.pageEyebrow} />
-      <section className="panel inventory-panel">
+      <section className={`panel inventory-panel${showTable ? ' inventory-list-panel' : ''}`}>
         <div className="form-grid">
           <label>{t.returnMethod}
             <SearchableSelect t={t} aria-label={t.returnMethod} disabled={savingBulkReturn} value={returnMethod} onChange={(event) => {
@@ -94,12 +101,14 @@ export default function BulkReturnScreen({ t, dashboard, cards, loading, savingB
             }}><FiRotateCcw /> {t.returnAllMatches}</button>
           </div>
         )}
-        {rangeReturnMode && (!cardReturnRange || rangeMatches === null) ? (
+        {!showTable ? (
           <p className="empty-message">{returnMethod === 'printId' ? t.previewPrintIdFirst : returnMethod === 'range' ? t.previewRangeFirst : t.previewSingleFirst}</p>
         ) : (
           <>
             {pagination}
-            <CardTable rows={cards.filter((card) => card.status === 'sold')} selectable={!rangeReturnMode} returnMode selection={returnIds} setSelection={setReturnIds} loading={loading} savingBulkReturn={savingBulkReturn} renderIdentifier={renderIdentifier} t={t} />
+            <div className="inventory-card-area" ref={cardArea}>
+              <CardTable rows={cards.filter((card) => card.status === 'sold')} selectable={!rangeReturnMode} returnMode selection={returnIds} setSelection={setReturnIds} loading={loading} savingBulkReturn={savingBulkReturn} renderIdentifier={renderIdentifier} t={t} />
+            </div>
             {pagination}
           </>
         )}

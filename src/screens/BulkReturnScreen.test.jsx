@@ -85,6 +85,26 @@ describe('BulkReturnScreen', () => {
     expect(screen.getByLabelText(t.returnMethod).disabled).toBe(true);
   });
 
+  it('resets the card table scroll on page, filter, and preview changes', () => {
+    const p = props();
+    const { container, rerender } = render(<BulkReturnScreen {...p} />);
+    const scroll = container.querySelector('.inventory-card-area .table-scroll');
+    scroll.scrollTop = 300;
+    p.state.returnFilters.offset = 25;
+    rerender(<BulkReturnScreen {...p} />);
+    expect(scroll.scrollTop).toBe(0);
+    scroll.scrollTop = 300;
+    p.state.returnFilters.category = 'EV1';
+    rerender(<BulkReturnScreen {...p} />);
+    expect(scroll.scrollTop).toBe(0);
+    Object.assign(p.state, {
+      returnMethod: 'range', rangeReturnMode: true,
+      cardReturnRange: { type: 'serial', from: '100', to: '200' }, rangeMatches: [cards[1]],
+    });
+    rerender(<BulkReturnScreen {...p} />);
+    expect(container.querySelector('.inventory-card-area .table-scroll').scrollTop).toBe(0);
+  });
+
   it.each([
     ['printId', 'returnPrintId', t.printId, t.previewPrintId, 'setReturnPrintId'],
     ['singleSerial', 'returnSingleIdentifier', t.serialNumber, t.previewSingle, 'setReturnSingleIdentifier'],

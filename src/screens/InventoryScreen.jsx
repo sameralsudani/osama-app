@@ -1,16 +1,22 @@
+import { useEffect, useRef } from 'react';
 import { FiDownload, FiFileText, FiPrinter, FiSearch, FiShoppingBag } from 'react-icons/fi';
 import CardTable from '../components/CardTable.jsx';
 import SearchableSelect from '../components/SearchableSelect.jsx';
 import { PageIntro } from '../components/PageHeadings.jsx';
 import { getCategoryLabel } from '../utils.js';
 
-export default function InventoryScreen({ t, dashboard, cards, totalCards, filters, selection, pagination, renderIdentifier }) {
+export default function InventoryScreen({ t, dashboard, cards, totalCards, filters, selection, pagination, pageOffset, pageSize, renderIdentifier }) {
   const { search, setSearch, statusFilter, setStatusFilter, categoryFilter, setCategoryFilter, setOffset } = filters;
   const { selectedIds, setSelectedIds, setSaleDialogOpen, exportSelectedCards, printingSale, setReturningCard } = selection;
+  const cardArea = useRef(null);
+  useEffect(() => {
+    const scroll = cardArea.current?.querySelector('.table-scroll');
+    if (scroll) scroll.scrollTop = 0;
+  }, [pageOffset, pageSize, search, statusFilter, categoryFilter]);
   return (
     <>
       <PageIntro title={t.inventoryTitle} description={t.inventoryDescription} eyebrow={t.pageEyebrow} />
-      <section className="panel inventory-panel">
+      <section className="panel inventory-panel inventory-list-panel">
         <div className="filter-row">
           <label className="search-field inventory-search">
             <FiSearch />
@@ -39,7 +45,9 @@ export default function InventoryScreen({ t, dashboard, cards, totalCards, filte
           <div className="list-toolbar"><span>{t.searchResults(totalCards)}</span></div>
         )}
         {pagination}
-        <CardTable rows={cards} selectable selection={selectedIds} setSelection={setSelectedIds} onReturn={setReturningCard} renderIdentifier={renderIdentifier} t={t} />
+        <div className="inventory-card-area" ref={cardArea}>
+          <CardTable rows={cards} selectable selection={selectedIds} setSelection={setSelectedIds} onReturn={setReturningCard} renderIdentifier={renderIdentifier} t={t} />
+        </div>
         {pagination}
       </section>
     </>

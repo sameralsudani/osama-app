@@ -1143,6 +1143,35 @@ test('unsupported sale export formats do not create a sale or sell cards', () =>
   });
 });
 
+test('multiple bulk sales are separate and roll back together when combined stock is insufficient', () => {
+  withDatabase((database) => {
+    database.importCards([
+      { serial: '12345678901', pin: '01234567890123', category: 'EV1' },
+      { serial: '12345678902', pin: '01234567890123', category: 'EV1' },
+      { serial: '12345678903', pin: '01234567890123', category: 'EV1' },
+      { serial: '12345678904', pin: '01234567890123', category: 'EV2' },
+    ]);
+    const company = database.saveCompany({ name: 'Buyer' });
+    const request = { companyId: company.id, source: 'Source', saleDate: '2026-12-01' };
+    assert.throws(() => database.recordBulkSales({ ...request, rows: [
+      { category: 'EV1', quantity: 2 }, { category: 'EV1', quantity: 2 },
+    ] }), /Not enough available cards/);
+    assert.throws(() => database.recordBulkSales({ ...request, rows: [
+      { category: 'EV1', quantity: 1 }, { category: 'EV2', quantity: 0 },
+    ] }), /positive whole number/);
+    assert.deepEqual(database.listSales(), []);
+    assert.equal(database.getDashboard().available, 4);
+    const results = database.recordBulkSales({ ...request, rows: [
+      { category: 'EV1', quantity: 2 }, { category: 'EV1', quantity: 1 }, { category: 'EV2', quantity: 1 },
+    ] });
+    assert.equal(results.length, 3);
+    assert.deepEqual(results.map(({ cards }) => cards.map((card) => card.id)), [[1, 2], [3], [4]]);
+    assert.equal(new Set(results.map(({ sale }) => sale.fileNumber)).size, 3);
+    assert.ok(results.every(({ sale }) => sale.companyId === company.id && sale.exportFormat === 'txt'));
+    assert.equal(database.getDashboard().sold, 4);
+  });
+});
+
 test('bulk sales select exactly the oldest available cards from one category and retain history', () => {
   withDatabase((database) => {
     database.importCards(Array.from({ length: 105 }, (_, index) => ({
@@ -1396,6 +1425,7 @@ test('returns sold cards without losing sale membership after resale', () => {
         assert.throws(() => database.returnCard(1), /Only sold cards/);
         assert.equal(database.getCardsByIds([1])[0].status, 'available');
         assert.equal(database.getCardsByIds([1])[0].saleId, null);
+        assert.deepEqual(database.listCards({ query: sale.fileNumber, status: 'available' }).cards.map((card) => card.id), [1]);
         assert.equal(database.getDashboard().sold, 2);
         assert.equal(database.listSales()[0].count, 3);
         assert.deepEqual(new Set(database.listSales()[0].categories), new Set(['EV1', 'EV2', 'EV,legacy']));
@@ -1409,6 +1439,9 @@ test('returns sold cards without losing sale membership after resale', () => {
         assert.equal(database.getSaleCards(sale.id).cards.find((card) => card.id === 1).printId, sale.fileNumber);
         assert.equal(database.getSaleCards(nextSale.id).cards[0].printId, nextSale.fileNumber);
         assert.equal(database.listCards({ query: sale.fileNumber }).total, 3);
+        assert.deepEqual(database.listCards({ query: sale.fileNumber, status: 'sold', limit: 1, offset: 1 }).cards.map((card) => card.id), [2]);
+        assert.equal(database.listCards({ query: '3456789', status: 'sold' }).total, 3);
+        assert.equal(database.listCards({ query: '11234567890123', status: 'sold' }).cards[0].id, 2);
         assert.deepEqual(database.listSales().find((item) => item.id === nextSale.id).categories, ['EV1']);
         assert.deepEqual(new Set(database.listSales().find((item) => item.id === sale.id).categories), new Set(['EV1', 'EV2', 'EV,legacy']));
       });
