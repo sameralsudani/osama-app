@@ -1093,6 +1093,11 @@ button:disabled {
 }
 
 @media screen {
+  .orders-panel {
+    min-height: min-content;
+  }
+
+  .orders-table-scroll,
   .inventory-card-area {
     flex-basis: min(65vh, 640px);
     min-height: min(65vh, 640px);
