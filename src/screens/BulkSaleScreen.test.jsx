@@ -85,13 +85,13 @@ describe('BulkSaleScreen', () => {
     expect(screen.queryByLabelText(t.bulkRowQuantity(2))).toBeNull();
   });
 
-  it('keeps rows on folder cancellation and removes recorded rows after a partial failure', async () => {
+  it('protects Export All with a confirmed passphrase and keeps the existing cancellation behavior', async () => {
     const ar = messages.ar;
-    const exportBulkSalesTxt = vi.fn()
+    const exportBulkSalesZip = vi.fn()
       .mockResolvedValueOnce({ canceled: true })
-      .mockResolvedValueOnce({ canceled: false, directory: '/exports', results: [
-        { sale: { fileNumber: 'P-1' }, filePath: '/exports/P-1.txt', cardIds: [1], error: 'disk error' },
-        { sale: { fileNumber: 'P-2' }, filePath: '/exports/P-2.txt', cardIds: [2] },
+      .mockResolvedValueOnce({ canceled: false, archivePath: '/exports/sales.zip', results: [
+        { sale: { fileNumber: 'P-1' }, fileName: 'P-1.txt', cardIds: [1], error: 'disk error' },
+        { sale: { fileNumber: 'P-2' }, fileName: 'P-2.txt', cardIds: [2] },
       ] });
     vi.stubGlobal('cardApp', {
       getDashboard: vi.fn().mockResolvedValue(dashboard),
@@ -102,7 +102,7 @@ describe('BulkSaleScreen', () => {
       getVersion: vi.fn().mockResolvedValue('1.0.0'),
       getAutomaticBackupStatus: vi.fn().mockResolvedValue(null),
       onAutomaticBackupStatus: vi.fn().mockReturnValue(() => {}),
-      exportBulkSalesTxt,
+      exportBulkSalesZip,
     });
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: ar.navBulkSale }));
@@ -115,15 +115,64 @@ describe('BulkSaleScreen', () => {
     chooseOption(screen.getByLabelText(ar.bulkRowCategory(2)), '1000IQD');
     fireEvent.change(screen.getByLabelText(ar.bulkRowQuantity(2)), { target: { value: '1' } });
     fireEvent.click(screen.getByRole('button', { name: ar.bulkExportAll }));
-    await waitFor(() => expect(exportBulkSalesTxt).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: ar.bulkExportProtected }));
+    const enterPassphrase = () => {
+      fireEvent.change(screen.getByLabelText(ar.bulkZipPassword), { target: { value: '482916' } });
+      fireEvent.change(screen.getByLabelText(ar.bulkZipConfirmPassword), { target: { value: '482916' } });
+      fireEvent.click(screen.getByRole('button', { name: ar.bulkZipCreate }));
+    };
+    enterPassphrase();
+    await waitFor(() => expect(exportBulkSalesZip).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getByRole('button', { name: ar.bulkExportAll }).disabled).toBe(false));
     expect(screen.getByLabelText(ar.bulkRowQuantity(1)).value).toBe('1');
     fireEvent.click(screen.getByRole('button', { name: ar.bulkExportAll }));
+    fireEvent.click(screen.getByRole('button', { name: ar.bulkExportProtected }));
+    enterPassphrase();
     await screen.findByText(/P-1.*disk error/);
-    expect(exportBulkSalesTxt).toHaveBeenLastCalledWith(expect.objectContaining({
-      companyId: 1, rows: [{ category: 'EV1', quantity: 1 }, { category: 'EV1', quantity: 1 }],
+    expect(exportBulkSalesZip).toHaveBeenLastCalledWith(expect.objectContaining({
+      companyId: 1, format: 'zip', password: '482916',
+      rows: [{ category: 'EV1', quantity: 1 }, { category: 'EV1', quantity: 1 }],
     }));
     expect(screen.queryByLabelText(ar.bulkRowQuantity(1))).toBeNull();
+  });
+
+  it('requires matching passwords before starting the protected export', () => {
+    const exportAll = vi.fn();
+    function Screen() {
+      const [rows] = useState([{ id: 1, category: 'EV1', quantity: '2' }]);
+      return <BulkSaleScreen t={t} direction="ltr" dashboard={dashboard} companies={companies} form={form} setForm={() => {}}
+        rows={rows} setRows={() => {}} addRow={() => {}} onExportRow={() => {}} onExportAll={exportAll} />;
+    }
+    render(<Screen />);
+    fireEvent.click(screen.getByRole('button', { name: t.bulkMultiMode }));
+    fireEvent.click(screen.getByRole('button', { name: t.bulkExportAll }));
+    fireEvent.click(screen.getByRole('button', { name: t.bulkExportProtected }));
+    const password = screen.getByLabelText(t.bulkZipPassword);
+    expect(password.getAttribute('minlength')).toBe('6');
+    expect(password.getAttribute('maxlength')).toBe('6');
+    expect(password.getAttribute('inputmode')).toBe('numeric');
+    fireEvent.change(password, { target: { value: '12ab56' } });
+    expect(password.value).toBe('1256');
+    fireEvent.change(password, { target: { value: '482916' } });
+    fireEvent.change(screen.getByLabelText(t.bulkZipConfirmPassword), { target: { value: '482915' } });
+    fireEvent.click(screen.getByRole('button', { name: t.bulkZipCreate }));
+    expect(screen.getByRole('alert').textContent).toBe(t.bulkZipPasswordMismatch);
+    expect(exportAll).not.toHaveBeenCalled();
+  });
+
+  it('lets Export All save ordinary TXT files without asking for a PIN', () => {
+    const exportAll = vi.fn();
+    function Screen() {
+      const [rows] = useState([{ id: 1, category: 'EV1', quantity: '2' }]);
+      return <BulkSaleScreen t={t} direction="ltr" dashboard={dashboard} companies={companies} form={form} setForm={() => {}}
+        rows={rows} setRows={() => {}} addRow={() => {}} onExportRow={() => {}} onExportAll={exportAll} />;
+    }
+    render(<Screen />);
+    fireEvent.click(screen.getByRole('button', { name: t.bulkMultiMode }));
+    fireEvent.click(screen.getByRole('button', { name: t.bulkExportAll }));
+    fireEvent.click(screen.getByRole('button', { name: t.bulkExportPlain }));
+    expect(exportAll).toHaveBeenCalledWith('txt-folder');
+    expect(screen.queryByLabelText(t.bulkZipPassword)).toBeNull();
   });
 
   it('records an individual row as TXT and removes it even when saving is canceled', async () => {

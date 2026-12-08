@@ -5,7 +5,8 @@ const { createDatabase } = require('./database.cjs');
 const { createBackup, createVerifiedBackup, restoreBackup } = require('./backup.cjs');
 const { createAutomaticBackupManager } = require('./automatic-backup.cjs');
 const { buildCardPdfHtml } = require('./card-pdf.cjs');
-const { formatCardTxt, txtFileName } = require('./card-txt.mjs');
+const { formatCardTxt, formatLocalDateTime, txtFileName } = require('./card-txt.mjs');
+const { createEncryptedZip } = require('./secure-zip.cjs');
 
 let mainWindow;
 let database;
@@ -120,8 +121,13 @@ function registerHandlers() {
   );
   handle('cards:sell', (_event, sale) => database.recordSale(sale));
   handle('cards:bulk-sell', (_event, sale) => database.recordBulkSale(sale));
-  handle('sales:bulk-export-txt', async (_event, request) => {
+  handle('sales:bulk-export-zip', async (_event, request) => {
     if (bulkExportInProgress) throw new Error('A bulk export is already in progress.');
+    const format = request?.format ?? 'zip';
+    if (!['zip', 'txt-folder'].includes(format)) throw new Error('Invalid bulk export format.');
+    if (format === 'zip' && (typeof request?.password !== 'string' || !/^[0-9]{6}$/.test(request.password))) {
+      throw new Error('The ZIP password must be exactly 6 digits.');
+    }
     bulkExportInProgress = true;
     try {
       const selection = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory', 'createDirectory'] });
@@ -130,28 +136,64 @@ function registerHandlers() {
       const directory = selection.filePaths[0];
       const categoryLabels = Object.fromEntries(database.listCategories().map(({ code, label }) => [code, label]));
       const exportDate = new Date();
-      const sales = database.recordBulkSales(request);
+      const password = request.password;
+      const saleRequest = { ...request };
+      delete saleRequest.password;
+      delete saleRequest.format;
+      const sales = database.recordBulkSales(saleRequest);
+      const entries = [];
+      const entryNames = new Set();
       const results = [];
       for (const { sale, cards } of sales) {
-        const fileName = txtFileName(cards, sale.company, exportDate, categoryLabels);
-        let filePath = path.join(directory, fileName);
+        const baseName = txtFileName(cards, sale.company, exportDate, categoryLabels);
+        let fileName = baseName;
+        for (let suffix = 1; entryNames.has(fileName.normalize('NFC').toLocaleLowerCase('en-US')); suffix += 1) {
+          if (suffix > 9999) throw new Error('Unable to create unique TXT filenames for the ZIP archive.');
+          fileName = `${baseName.slice(0, -4)}_${suffix}.txt`;
+        }
         try {
           const contents = formatCardTxt(cards);
-          for (let suffix = 0; ; suffix += 1) {
-            filePath = path.join(directory, suffix ? `${fileName.slice(0, -4)}_${suffix}.txt` : fileName);
-            try {
-              await fs.writeFile(filePath, contents, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-              break;
-            } catch (error) {
-              if (error.code !== 'EEXIST' || suffix >= 9999) throw error;
-            }
-          }
-          results.push({ sale, filePath, cardIds: cards.map((card) => card.id) });
+          entries.push({ name: fileName, contents, resultIndex: results.length });
+          entryNames.add(fileName.normalize('NFC').toLocaleLowerCase('en-US'));
+          results.push({ sale, fileName, cardIds: cards.map((card) => card.id) });
         } catch (error) {
-          results.push({ sale, filePath, cardIds: cards.map((card) => card.id), error: error.message });
+          results.push({ sale, fileName, cardIds: cards.map((card) => card.id), error: error.message });
         }
       }
-      return { canceled: false, directory, results };
+      if (!entries.length) throw new Error('No TXT files could be created for export.');
+      if (format === 'txt-folder') {
+        for (const entry of entries) {
+          const baseName = entry.name;
+          let suffix = 0;
+          while (true) {
+            const fileName = suffix ? `${baseName.slice(0, -4)}_${suffix}.txt` : baseName;
+            try {
+              await fs.writeFile(path.join(directory, fileName), entry.contents, { flag: 'wx' });
+              results[entry.resultIndex].fileName = fileName;
+              break;
+            } catch (error) {
+              if (error.code !== 'EEXIST' || suffix >= 9999) {
+                results[entry.resultIndex].error = error.message;
+                break;
+              }
+              suffix += 1;
+            }
+          }
+        }
+        return { canceled: false, directoryPath: directory, results };
+      }
+      const archiveBaseName = `CardFlow_Exports_${formatLocalDateTime(exportDate).replaceAll(' ', '_').replaceAll(':', '-')}.zip`;
+      let archivePath;
+      for (let suffix = 0; ; suffix += 1) {
+        archivePath = path.join(directory, suffix ? `${archiveBaseName.slice(0, -4)}_${suffix}.zip` : archiveBaseName);
+        try {
+          await createEncryptedZip({ outputPath: archivePath, entries, password });
+          break;
+        } catch (error) {
+          if (error.code !== 'EEXIST' || suffix >= 9999) throw error;
+        }
+      }
+      return { canceled: false, archivePath, results };
     } finally {
       bulkExportInProgress = false;
     }

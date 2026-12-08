@@ -841,16 +841,16 @@ function App() {
     }
   };
 
-  const exportAllBulkRows = async (event) => {
-    event.preventDefault();
+  const exportAllBulkRows = async (format, password) => {
     if (bulkSaleBusy.current) return;
     bulkSaleBusy.current = true;
     setSavingBulkSale(true);
     try {
-      if (typeof window.cardApp?.exportBulkSalesTxt !== 'function') throw new Error(t.bulkExportAllRestart);
-      const result = await window.cardApp.exportBulkSalesTxt({
+      if (typeof window.cardApp?.exportBulkSalesZip !== 'function') throw new Error(t.bulkExportAllRestart);
+      const result = await window.cardApp.exportBulkSalesZip({
         rows: bulkSaleRows.map(({ category, quantity }) => ({ category, quantity: Number(quantity) })),
         companyId: Number(bulkSaleForm.companyId), source: bulkSaleForm.source, saleDate: bulkSaleForm.saleDate,
+        format, password,
       });
       if (result.canceled) return;
       setBulkSaleRows([]);
@@ -859,9 +859,12 @@ function App() {
       await loadData();
       const failed = result.results.filter((item) => item.error);
       if (failed.length) {
-        flash('error', t.bulkExportAllFailed(failed.map((item) => `${item.sale.fileNumber}: ${item.filePath} — ${item.error}`).join('; ')));
+        const details = failed.map((item) => `${item.sale.fileNumber}: ${item.fileName} — ${item.error}`).join('; ');
+        flash('error', format === 'zip' ? t.bulkExportAllFailed(details) : t.bulkExportFilesFailed(details));
       } else {
-        flash('success', t.bulkExportAllSaved(result.results.length, result.directory));
+        flash('success', format === 'zip'
+          ? t.bulkExportAllSaved(result.results.length, result.archivePath)
+          : t.bulkExportFilesSaved(result.results.length, result.directoryPath));
       }
     } catch (error) {
       console.error('Unable to export multiple card sales', error);
@@ -1101,7 +1104,7 @@ function App() {
             onSave={saveCategory} onSetDeleted={setCategoryDeleted} />}
           {activePage === 'companies' && <CompaniesScreen t={t} language={language} companies={companies}
             loading={loadingCompanies} onSave={saveCompany} onRetry={loadCompanies} />}
-          {activePage === 'bulkSale' && <BulkSaleScreen t={t} dashboard={dashboard} companies={companies} form={bulkSaleForm} setForm={setBulkSaleForm}
+          {activePage === 'bulkSale' && <BulkSaleScreen t={t} direction={direction} dashboard={dashboard} companies={companies} form={bulkSaleForm} setForm={setBulkSaleForm}
             onSubmit={submitBulkSale} onManageCompanies={() => setActivePage('companies')} saving={savingBulkSale} loading={loading || loadingCompanies}
             rows={bulkSaleRows} setRows={setBulkSaleRows} addRow={() => {
               const id = nextBulkSaleRow.current++;

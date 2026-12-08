@@ -255,7 +255,7 @@ test('reset IPC requires confirmation and a verified backup, preserves settings,
   }
 });
 
-test('multiple TXT exports cancel safely, validate stock atomically, and report individual file failures', async () => {
+test('batch exports cancel safely, validate stock atomically, and handle ZIP and TXT-folder outputs', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'card-multi-export-'));
   const database = createDatabase(path.join(directory, 'cards.sqlite'));
   try {
@@ -267,13 +267,14 @@ test('multiple TXT exports cancel safely, validate stock atomically, and report 
       { serial: '12345678905', pin: '01234567890127', category: 'EV2' },
       { serial: '12345678906', pin: '01234567890128', category: 'EV1' },
       { serial: '12345678907', pin: '01234567890129', category: 'EV2' },
+      { serial: '12345678908', pin: '01234567890130', category: 'EV2' },
     ]);
     database.saveCategory({ code: 'EV1', label: 'Custom 1000', isNew: false });
     const company = database.saveCompany({ name: 'Buyer' });
     const handlers = new Map();
     const appEvents = new Map();
     let openDialog = async () => ({ canceled: true, filePaths: [] });
-    let failWrite = false;
+    let failArchive = false;
     let resolveReady;
     const ready = new Promise((resolve) => { resolveReady = resolve; });
     class Window {
@@ -298,13 +299,16 @@ test('multiple TXT exports cancel safely, validate stock atomically, and report 
         if (id === 'electron') return electron;
         if (id === './database.cjs') return { createDatabase: () => database };
         if (id === 'node:fs/promises') return {
-          writeFile: async (...args) => {
-            if (failWrite) { failWrite = false; throw new Error('Disk unavailable'); }
-            return fs.promises.writeFile(...args);
-          },
+          writeFile: (...args) => fs.promises.writeFile(...args),
         };
         if (id === './automatic-backup.cjs') return {
           createAutomaticBackupManager: () => ({ load: async () => {}, run: async () => {}, status: () => ({}) }),
+        };
+        if (id === './secure-zip.cjs') return {
+          createEncryptedZip: async (...args) => {
+            if (failArchive) { failArchive = false; throw new Error('Disk unavailable'); }
+            return mainRequire(id).createEncryptedZip(...args);
+          },
         };
         return mainRequire(id);
       },
@@ -312,12 +316,17 @@ test('multiple TXT exports cancel safely, validate stock atomically, and report 
       Date: class extends Date { constructor() { super(2026, 11, 8, 14, 56, 1); } },
     }, { filename: mainPath });
     await ready;
-    const exportAll = handlers.get('sales:bulk-export-txt');
+    const exportAll = handlers.get('sales:bulk-export-zip');
     const request = {
       companyId: company.id, source: '', saleDate: '2026-12-01',
       rows: [{ category: 'EV1', quantity: 1 }, { category: 'EV1', quantity: 1 }],
+      password: '482916',
     };
     assert.equal((await exportAll(null, request)).canceled, true);
+    assert.equal((await exportAll(null, { ...request, format: 'txt-folder' })).canceled, true);
+    assert.equal(database.listSales().length, 0);
+    await assert.rejects(exportAll(null, { ...request, password: '12345' }), /exactly 6 digits/);
+    await assert.rejects(exportAll(null, { ...request, password: '12ab56' }), /exactly 6 digits/);
     assert.equal(database.listSales().length, 0);
 
     let finishPicker;
@@ -335,38 +344,46 @@ test('multiple TXT exports cancel safely, validate stock atomically, and report 
       { category: 'EV1', quantity: 4 }, { category: 'EV1', quantity: 2 },
     ] }), /Not enough available cards/);
     assert.equal(database.listSales().length, 0);
-    assert.deepEqual(fs.readdirSync(directory).filter((name) => name.endsWith('.txt')), []);
+    assert.deepEqual(fs.readdirSync(directory).filter((name) => name.endsWith('.zip')), []);
 
-    const baseName = 'Buyer_Custom_1000_1_2026-12-08_02-56-01_PM';
-    const existing = path.join(directory, `${baseName}.txt`);
+    const archiveBaseName = 'CardFlow_Exports_2026-12-08_02-56-01_PM.zip';
+    const existing = path.join(directory, archiveBaseName);
     fs.writeFileSync(existing, 'existing file');
     const result = await exportAll(null, request);
     assert.equal(result.canceled, false);
     assert.equal(result.results.length, 2);
     assert.equal(fs.readFileSync(existing, 'utf8'), 'existing file');
-    assert.equal(path.basename(result.results[0].filePath), `${baseName}_1.txt`);
-    assert.equal(path.basename(result.results[1].filePath), `${baseName}_2.txt`);
-    assert.equal(fs.readFileSync(result.results[0].filePath, 'utf8'), '12345678901,01234567890123,');
-    assert.equal(fs.readFileSync(result.results[1].filePath, 'utf8'), '12345678902,01234567890124,');
+    assert.equal(path.basename(result.archivePath), 'CardFlow_Exports_2026-12-08_02-56-01_PM_1.zip');
+    assert.equal(result.results[0].fileName, 'Buyer_Custom_1000_1_2026-12-08_02-56-01_PM.txt');
+    assert.equal(result.results[1].fileName, 'Buyer_Custom_1000_1_2026-12-08_02-56-01_PM_1.txt');
+    const archive = fs.readFileSync(result.archivePath);
+    assert.ok(archive.includes(Buffer.from([0x01, 0x99])));
+    assert.equal(archive.includes(Buffer.from('12345678901,01234567890123,')), false);
     assert.equal(result.results[1].error, undefined);
     assert.equal(database.listSales().length, 2);
     assert.deepEqual(Array.from(result.results, (item) => item.cardIds[0]), [1, 2]);
 
-    failWrite = true;
-    const last = await exportAll(null, request);
-    assert.equal(last.results[0].error, 'Disk unavailable');
-    assert.equal(last.results[0].sale.fileNumber, 'P-20261201-00003');
-    assert.equal(path.basename(last.results[1].filePath), `${baseName}_3.txt`);
-    assert.equal(fs.readFileSync(last.results[1].filePath, 'utf8'), '12345678904,01234567890126,');
-    assert.equal(database.listSales().length, 4);
+    const plainBaseName = 'Buyer_2000IQD_1_2026-12-08_02-56-01_PM.txt';
+    fs.writeFileSync(path.join(directory, plainBaseName), 'keep existing');
+    const plain = await exportAll(null, { ...request, format: 'txt-folder', rows: [
+      { category: 'EV2', quantity: 1 },
+    ] });
+    assert.equal(plain.directoryPath, directory);
+    assert.equal(plain.results[0].fileName, 'Buyer_2000IQD_1_2026-12-08_02-56-01_PM_1.txt');
+    assert.equal(fs.readFileSync(path.join(directory, plain.results[0].fileName), 'utf8'), '12345678905,01234567890127,');
+    assert.equal(fs.readFileSync(path.join(directory, plainBaseName), 'utf8'), 'keep existing');
+
+    failArchive = true;
+    await assert.rejects(exportAll(null, request), /Disk unavailable/);
+    assert.equal(database.listSales().length, 5);
 
     const different = await exportAll(null, { ...request, rows: [
       { category: 'EV1', quantity: 1 }, { category: 'EV2', quantity: 2 },
     ] });
-    assert.equal(path.basename(different.results[0].filePath), `${baseName}_4.txt`);
-    assert.equal(path.basename(different.results[1].filePath), 'Buyer_2000IQD_2_2026-12-08_02-56-01_PM.txt');
-    assert.equal(fs.readFileSync(different.results[1].filePath, 'utf8'),
-      '12345678905,01234567890127,\n12345678907,01234567890129,');
+    assert.equal(path.basename(different.archivePath), 'CardFlow_Exports_2026-12-08_02-56-01_PM_2.zip');
+    assert.equal(different.results[0].fileName, 'Buyer_Custom_1000_1_2026-12-08_02-56-01_PM.txt');
+    assert.equal(different.results[1].fileName, 'Buyer_2000IQD_2_2026-12-08_02-56-01_PM.txt');
+
   } finally {
     database.close();
     fs.rmSync(directory, { recursive: true, force: true });

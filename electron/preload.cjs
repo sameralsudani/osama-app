@@ -11,7 +11,7 @@ contextBridge.exposeInMainWorld('cardApp', {
     ipcRenderer.invoke('cards:import', cards, metadata),
   recordSale: (sale) => ipcRenderer.invoke('cards:sell', sale),
   recordBulkSale: (sale) => ipcRenderer.invoke('cards:bulk-sell', sale),
-  exportBulkSalesTxt: (sales) => ipcRenderer.invoke('sales:bulk-export-txt', sales),
+  exportBulkSalesZip: (sales) => ipcRenderer.invoke('sales:bulk-export-zip', sales),
   returnCard: (cardId) => ipcRenderer.invoke('cards:return', cardId),
   returnCards: (cardIds) => ipcRenderer.invoke('cards:bulk-return', cardIds),
   returnCardsByRange: (request) => ipcRenderer.invoke('cards:return-range', request),
