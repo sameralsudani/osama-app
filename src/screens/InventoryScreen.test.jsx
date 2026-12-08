@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import InventoryScreen from './InventoryScreen.jsx';
-import { cards, dashboard, renderIdentifier, t } from './test-helpers.jsx';
+import { cards, chooseOption, dashboard, renderIdentifier, t } from './test-helpers.jsx';
 
 function props() {
   return {
@@ -16,8 +16,8 @@ describe('InventoryScreen', () => {
     const p = props();
     render(<InventoryScreen {...p} />);
     fireEvent.change(screen.getByPlaceholderText(t.searchCard), { target: { value: 'serial' } });
-    fireEvent.change(screen.getByLabelText(t.status), { target: { value: 'sold' } });
-    fireEvent.change(screen.getByLabelText(t.category), { target: { value: 'EV1' } });
+    chooseOption(screen.getByLabelText(t.status), t.sold);
+    chooseOption(screen.getByLabelText(t.category), '1000IQD');
     expect(p.filters.setSearch).toHaveBeenCalledWith('serial');
     expect(p.filters.setStatusFilter).toHaveBeenCalledWith('sold');
     expect(p.filters.setCategoryFilter).toHaveBeenCalledWith('EV1');

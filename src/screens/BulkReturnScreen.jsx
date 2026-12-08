@@ -1,5 +1,6 @@
 import { FiRotateCcw, FiSearch } from 'react-icons/fi';
 import CardTable from '../components/CardTable.jsx';
+import SearchableSelect from '../components/SearchableSelect.jsx';
 import { PageIntro } from '../components/PageHeadings.jsx';
 import { getCategoryLabel } from '../utils.js';
 
@@ -14,7 +15,7 @@ export default function BulkReturnScreen({ t, dashboard, cards, loading, savingB
       <section className="panel inventory-panel">
         <div className="form-grid">
           <label>{t.returnMethod}
-            <select aria-label={t.returnMethod} disabled={savingBulkReturn} value={returnMethod} onChange={(event) => {
+            <SearchableSelect t={t} aria-label={t.returnMethod} disabled={savingBulkReturn} value={returnMethod} onChange={(event) => {
               setReturnMethod(event.target.value);
               setReturnSingleIdentifier('');
               setRangeMatches(null);
@@ -25,7 +26,7 @@ export default function BulkReturnScreen({ t, dashboard, cards, loading, savingB
               <option value="singleSerial">{t.returnBySerial}</option>
               <option value="singleCardId">{t.returnByCardId}</option>
               <option value="printId">{t.returnByPrintId}</option>
-            </select>
+            </SearchableSelect>
           </label>
         </div>
         {rangeReturnMode ? (
@@ -47,9 +48,9 @@ export default function BulkReturnScreen({ t, dashboard, cards, loading, savingB
                 </label>
               ) : (<>
                 <label>{t.rangeIdentifier}
-                  <select aria-label={t.rangeIdentifier} value={returnRangeForm.type} onChange={(event) => updateReturnRangeForm({ type: event.target.value, from: '', to: '' })}>
+                  <SearchableSelect t={t} aria-label={t.rangeIdentifier} disabled={savingBulkReturn} value={returnRangeForm.type} onChange={(event) => updateReturnRangeForm({ type: event.target.value, from: '', to: '' })}>
                     <option value="serial">{t.serialNumber}</option><option value="cardId">{t.cardId}</option><option value="printId">{t.printId}</option>
-                  </select>
+                  </SearchableSelect>
                 </label>
                 <label>{t.rangeFrom}<input required dir="ltr" value={returnRangeForm.from} onChange={(event) => updateReturnRangeForm({ from: event.target.value })} /></label>
                 <label>{t.rangeTo}<input required dir="ltr" value={returnRangeForm.to} onChange={(event) => updateReturnRangeForm({ to: event.target.value })} /></label>
@@ -68,11 +69,11 @@ export default function BulkReturnScreen({ t, dashboard, cards, loading, savingB
                 <input disabled={savingBulkReturn} value={returnFilters.query} placeholder={t.searchCard}
                   onChange={(event) => setReturnFilters({ ...returnFilters, query: event.target.value, offset: 0 })} />
               </label>
-              <select aria-label={t.category} disabled={savingBulkReturn} value={returnFilters.category}
+              <SearchableSelect t={t} aria-label={t.category} disabled={savingBulkReturn} value={returnFilters.category}
                 onChange={(event) => setReturnFilters({ ...returnFilters, category: event.target.value, offset: 0 })}>
                 <option value="">{t.allCategories}</option>
                 {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{getCategoryLabel(item.category)}</option>)}
-              </select>
+              </SearchableSelect>
             </div>
             <div className="selection-bar">
               <strong>{t.selectedCards(returnIds.length)}</strong>

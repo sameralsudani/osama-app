@@ -3,10 +3,12 @@ import { flushSync } from 'react-dom';
 import {
   FiArchive,
   FiBarChart2,
+  FiBriefcase,
   FiCommand,
   FiDownload,
   FiFileText,
   FiHome,
+  FiLayers,
   FiSearch,
   FiShoppingBag,
   FiTruck,
@@ -17,10 +19,13 @@ import {
 import * as XLSX from 'xlsx';
 import { getNextLanguage, localizeError, messages } from './i18n.js';
 import { withMissingExpirationDate } from './import-queue.js';
-import { cardExportRows, filePart, formatCardTxt, getCategoryLabel, hasSingleCardCategory, parseUploadedSheet, parseUploadedTextFile, pdfFileName, today, txtFileName } from './utils.js';
+import { cardExportRows, filePart, formatCardTxt, getCategoryLabel, hasSingleCardCategory, parseUploadedSheet, parseUploadedTextFile, pdfFileName, setCategoryRegistry, today, txtFileName } from './utils.js';
 import BulkReturnScreen from './screens/BulkReturnScreen.jsx';
 import BulkSaleScreen from './screens/BulkSaleScreen.jsx';
 import CopyableIdentifier from './components/CopyableIdentifier.jsx';
+import CompanySelect from './components/CompanySelect.jsx';
+import CategoriesScreen from './screens/CategoriesScreen.jsx';
+import CompaniesScreen from './screens/CompaniesScreen.jsx';
 import DashboardScreen from './screens/DashboardScreen.jsx';
 import ImportDialogs from './components/ImportDialogs.jsx';
 import ImportScreen from './screens/ImportScreen.jsx';
@@ -37,6 +42,8 @@ import './App.css';
 const navigation = [
   { id: 'home', icon: FiHome },
   { id: 'inventory', icon: FiArchive },
+  { id: 'categories', icon: FiLayers },
+  { id: 'companies', icon: FiBriefcase },
   { id: 'bulkSale', icon: FiShoppingBag },
   { id: 'bulkReturn', icon: FiRotateCcw },
   { id: 'import', icon: FiUploadCloud },
@@ -47,6 +54,13 @@ const navigation = [
 ];
 
 const csvValue = (value) => `"${String(value ?? '').replaceAll('"', '""')}"`;
+const validCategories = (items) => Array.isArray(items) && items.every((item) =>
+  item && typeof item.code === 'string' && typeof item.label === 'string' &&
+  Array.isArray(item.aliases) && item.aliases.every((alias) => typeof alias === 'string') &&
+  typeof item.deleted === 'boolean');
+const validCompanies = (items) => Array.isArray(items) && items.every((item) =>
+  item && Number.isSafeInteger(item.id) && item.id > 0 && typeof item.name === 'string' &&
+  Number.isSafeInteger(item.saleCount) && item.saleCount >= 0);
 const encodeBase64 = (value) => {
   const bytes = new TextEncoder().encode(value);
   let binary = '';
@@ -64,6 +78,12 @@ function App() {
   const [cards, setCards] = useState([]);
   const [totalCards, setTotalCards] = useState(0);
   const [dashboard, setDashboard] = useState({ total: 0, available: 0, sold: 0, soldToday: 0, categories: [] });
+  const [categories, setCategories] = useState(null);
+  const [categoryLoadError, setCategoryLoadError] = useState('');
+  const categoriesRequest = useRef(0);
+  const [companies, setCompanies] = useState(null);
+  const [loadingCompanies, setLoadingCompanies] = useState(false);
+  const companiesRequest = useRef(0);
   const [sales, setSales] = useState([]);
   const [orders, setOrders] = useState([]);
   const [orderSearch, setOrderSearch] = useState('');
@@ -122,14 +142,14 @@ function App() {
   const [copyNotice, setCopyNotice] = useState(null);
   const [importMetadata, setImportMetadata] = useState({ supplierId: '' });
   const [saleDialogOpen, setSaleDialogOpen] = useState(false);
-  const [saleForm, setSaleForm] = useState({ company: '', source: '', saleDate: today() });
+  const [saleForm, setSaleForm] = useState({ companyId: '', source: '', saleDate: today() });
   const [pendingSaleExport, setPendingSaleExport] = useState(null);
   const [selectedSale, setSelectedSale] = useState(null);
   const [saleCards, setSaleCards] = useState([]);
   const [saleCategory, setSaleCategory] = useState('');
   const [savingSale, setSavingSale] = useState(false);
   const [printingSale, setPrintingSale] = useState(false);
-  const [bulkSaleForm, setBulkSaleForm] = useState({ category: '', quantity: '', company: '', source: '', saleDate: today(), exportFormat: 'txt' });
+  const [bulkSaleForm, setBulkSaleForm] = useState({ category: '', quantity: '', companyId: '', source: '', saleDate: today(), exportFormat: 'txt' });
   const [savingBulkSale, setSavingBulkSale] = useState(false);
   const [returningCard, setReturningCard] = useState(null);
   const [savingReturn, setSavingReturn] = useState(false);
@@ -153,6 +173,50 @@ function App() {
 
   const toggleLanguage = () => {
     setLanguage(getNextLanguage);
+  };
+
+  const loadCategories = useCallback(async () => {
+    if (!window.cardApp) return;
+    const requestId = ++categoriesRequest.current;
+    setCategoryLoadError('');
+    try {
+      if (typeof window.cardApp.listCategories !== 'function') throw new Error(t.categoriesRestart);
+      const result = await window.cardApp.listCategories();
+      if (!validCategories(result)) throw new Error('Invalid category list.');
+      if (requestId !== categoriesRequest.current) return;
+      setCategoryRegistry(result);
+      setCategories(result);
+    } catch (error) {
+      if (requestId !== categoriesRequest.current) return;
+      console.error('Unable to load categories', error);
+      setCategories(null);
+      setCategoryLoadError(t.categoryFailed(localizeError(error, language)));
+    }
+  }, [language, t]);
+
+  useEffect(() => { void loadCategories(); }, [loadCategories]);
+  useEffect(() => {
+    if (activePage === 'categories') void loadCategories();
+  }, [activePage, loadCategories]);
+
+  const saveCategory = async (category) => {
+    if (typeof window.cardApp?.saveCategory !== 'function') throw new Error(t.categoriesRestart);
+    ++categoriesRequest.current;
+    const result = await window.cardApp.saveCategory(category);
+    if (!validCategories(result)) throw new Error('Invalid category list.');
+    setCategoryRegistry(result);
+    setCategories(result);
+    setNotice({ type: 'success', text: t.categorySaved });
+  };
+
+  const setCategoryDeleted = async (code, deleted) => {
+    if (typeof window.cardApp?.setCategoryDeleted !== 'function') throw new Error(t.categoriesRestart);
+    ++categoriesRequest.current;
+    const result = await window.cardApp.setCategoryDeleted(code, deleted);
+    if (!validCategories(result)) throw new Error('Invalid category list.');
+    setCategoryRegistry(result);
+    setCategories(result);
+    setNotice({ type: 'success', text: deleted ? t.categoryDeleted : t.categoryRestored });
   };
 
   const loadData = useCallback(async () => {
@@ -210,6 +274,39 @@ function App() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  const loadCompanies = useCallback(async () => {
+    const requestId = ++companiesRequest.current;
+    setLoadingCompanies(true);
+    try {
+      if (typeof window.cardApp?.listCompanies !== 'function') throw new Error(t.companiesRestart);
+      const result = await window.cardApp.listCompanies();
+      if (!validCompanies(result)) throw new Error('Invalid company list.');
+      if (requestId === companiesRequest.current) setCompanies(result);
+    } catch (error) {
+      if (requestId !== companiesRequest.current) return;
+      console.error('Unable to load companies', error);
+      setCompanies(null);
+      setNotice({ type: 'error', text: t.companyFailed(localizeError(error, language)) });
+    } finally {
+      if (requestId === companiesRequest.current) setLoadingCompanies(false);
+    }
+  }, [language, t]);
+
+  useEffect(() => {
+    if (window.cardApp && ['companies', 'bulkSale', 'inventory'].includes(activePage)) void loadCompanies();
+  }, [activePage, loadCompanies]);
+
+  const saveCompany = async (company) => {
+    if (typeof window.cardApp?.saveCompany !== 'function') throw new Error(t.companiesRestart);
+    ++companiesRequest.current;
+    setLoadingCompanies(false);
+    const result = await window.cardApp.saveCompany(company);
+    if (!validCompanies(result)) throw new Error('Invalid company list.');
+    setCompanies(result);
+    setNotice({ type: 'success', text: t.companySaved });
+    await loadData();
+  };
 
   const loadOrders = useCallback(async () => {
     const requestId = ++ordersRequest.current;
@@ -659,7 +756,7 @@ function App() {
       if (!hasSingleCardCategory(exportCards)) throw new Error('Select cards from only one category.');
       if (format === 'pdf' || format === 'txt' || format === 'print') {
         setPendingSaleExport({ cards: exportCards, format });
-        setSaleForm({ company: '', source: '', saleDate: today() });
+        setSaleForm({ companyId: '', source: '', saleDate: today() });
         setSaleDialogOpen(true);
         return;
       }
@@ -700,7 +797,7 @@ function App() {
     try {
       if (typeof window.cardApp.recordBulkSale !== 'function') throw new Error(t.bulkSaleRestart);
       const { sale, cards: soldCards } = await window.cardApp.recordBulkSale({
-        ...bulkSaleForm, quantity: Number(bulkSaleForm.quantity),
+        ...bulkSaleForm, companyId: Number(bulkSaleForm.companyId), quantity: Number(bulkSaleForm.quantity),
       });
       setBulkSaleForm((current) => ({ ...current, quantity: '' }));
       const soldIds = new Set(soldCards.map((card) => card.id));
@@ -728,14 +825,14 @@ function App() {
       const result = await window.cardApp.recordSale({
         cardIds: cardsToExport ? cardsToExport.map((card) => card.id) : selectedIds,
         exportFormat: format === 'print' ? null : format || null,
-        company: saleForm.company,
+        companyId: Number(saleForm.companyId),
         source: saleForm.source,
         saleDate: saleForm.saleDate,
       });
       setSelectedIds([]);
       setSaleDialogOpen(false);
       setPendingSaleExport(null);
-      setSaleForm({ company: '', source: '', saleDate: today() });
+      setSaleForm({ companyId: '', source: '', saleDate: today() });
       await loadData();
       if (cardsToExport) {
         const sale = {
@@ -879,6 +976,18 @@ function App() {
     );
   }
 
+  if (!categories) {
+    return (
+      <main className="desktop-required" lang={language} dir={direction}>
+        <div className="desktop-required-card">
+          <button className="button button-outline" onClick={toggleLanguage} aria-label={t.switchLanguageLabel}>{t.switchLanguage}</button>
+          {categoryLoadError ? <><div className="notice error" role="alert">{categoryLoadError}</div>
+            <button type="button" className="button button-primary" onClick={loadCategories}>{t.retry}</button></> : <p>{t.loading}</p>}
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="app-shell" lang={language} dir={direction}>
       <aside className="sidebar">
@@ -928,8 +1037,12 @@ function App() {
             filters={{ search, setSearch, statusFilter, setStatusFilter, categoryFilter, setCategoryFilter, setOffset }}
             selection={{ selectedIds, setSelectedIds, setSaleDialogOpen, exportSelectedCards, printingSale, setReturningCard }}
             pagination={inventoryPagination} renderIdentifier={renderIdentifier} />}
-          {activePage === 'bulkSale' && <BulkSaleScreen t={t} dashboard={dashboard} form={bulkSaleForm} setForm={setBulkSaleForm}
-            onSubmit={submitBulkSale} saving={savingBulkSale} loading={loading} />}
+          {activePage === 'categories' && <CategoriesScreen t={t} language={language} categories={categories}
+            onSave={saveCategory} onSetDeleted={setCategoryDeleted} />}
+          {activePage === 'companies' && <CompaniesScreen t={t} language={language} companies={companies}
+            loading={loadingCompanies} onSave={saveCompany} onRetry={loadCompanies} />}
+          {activePage === 'bulkSale' && <BulkSaleScreen t={t} dashboard={dashboard} companies={companies} form={bulkSaleForm} setForm={setBulkSaleForm}
+            onSubmit={submitBulkSale} onManageCompanies={() => setActivePage('companies')} saving={savingBulkSale} loading={loading || loadingCompanies} />}
           {isBulkReturn && <BulkReturnScreen t={t} dashboard={dashboard} cards={cards} loading={loading} savingBulkReturn={savingBulkReturn}
             state={{ returnMethod, returnPrintId, returnSingleIdentifier, returnRangeForm, returnFilters, rangeReturnMode, cardReturnRange, rangeMatches, returnIds }}
             actions={{ setReturnMethod, setReturnSingleIdentifier, setRangeMatches, setReturnFilters, previewReturnRange, setReturnPrintId,
@@ -1068,10 +1181,12 @@ function App() {
             <span className="modal-icon"><FiShoppingBag /></span>
               <h2>{pendingSaleExport?.format === 'print' ? t.recordSaleAndPrint : pendingSaleExport ? t.recordSaleAndExport(pendingSaleExport.format.toUpperCase()) : t.recordCardSale}</h2>
               <p>{pendingSaleExport?.format === 'print' ? t.salePrintConfirmation(pendingSaleExport.cards.length) : pendingSaleExport ? t.saleExportConfirmation(pendingSaleExport.cards.length, pendingSaleExport.format.toUpperCase()) : t.saleConfirmation(selectedIds.length)}</p>
-            <label>{t.recipientCompany}<input autoFocus required value={saleForm.company} onChange={(event) => setSaleForm({ ...saleForm, company: event.target.value })} placeholder={t.buyerPlaceholder} /></label>
+            <CompanySelect t={t} companies={companies} value={saleForm.companyId} disabled={savingSale || loadingCompanies}
+              onChange={(companyId) => setSaleForm({ ...saleForm, companyId })} autoFocus />
+            <button type="button" className="text-button" disabled={savingSale} onClick={() => { closeSaleDialog(); setActivePage('companies'); }}>{t.manageCompanies}</button>
             <label>{t.saleSource}<input value={saleForm.source} onChange={(event) => setSaleForm({ ...saleForm, source: event.target.value })} placeholder={t.optionalSourcePlaceholder} /></label>
             <label>{t.saleDate}<input type="date" required value={saleForm.saleDate} onChange={(event) => setSaleForm({ ...saleForm, saleDate: event.target.value })} /></label>
-            <div className="modal-actions"><button type="button" className="button button-outline" onClick={closeSaleDialog}>{t.cancel}</button><button type="submit" className="button button-primary" disabled={savingSale}>{savingSale ? t.savingSale : pendingSaleExport?.format === 'print' ? t.confirmSaleAndPrint : pendingSaleExport ? t.confirmSaleAndExport(pendingSaleExport.format.toUpperCase()) : t.confirmSale}</button></div>
+            <div className="modal-actions"><button type="button" className="button button-outline" onClick={closeSaleDialog}>{t.cancel}</button><button type="submit" className="button button-primary" disabled={savingSale || loadingCompanies || !companies?.some((company) => String(company.id) === saleForm.companyId)}>{savingSale ? t.savingSale : pendingSaleExport?.format === 'print' ? t.confirmSaleAndPrint : pendingSaleExport ? t.confirmSaleAndExport(pendingSaleExport.format.toUpperCase()) : t.confirmSale}</button></div>
           </form>
         </div>
       )}

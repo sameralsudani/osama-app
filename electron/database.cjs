@@ -1,5 +1,7 @@
 const Database = require('better-sqlite3');
 const categoryTags = require('./assets/category-tags.json');
+const { CATEGORY_SCHEMA } = require('./category-schema.cjs');
+const { migrateCompanies } = require('./company-schema.cjs');
 
 const CARD_ID_SQL = "'CARD-' || printf('%08d', c.id)";
 const CARD_SOURCE_SQL = "COALESCE(sp.name, NULLIF(c.supplier, ''), c.source)";
@@ -69,6 +71,7 @@ function createDatabase(databasePath) {
   const db = new Database(databasePath);
   db.pragma('foreign_keys = ON');
   db.pragma('journal_mode = WAL');
+  db.exec(CATEGORY_SCHEMA);
   db.exec(`
     CREATE TABLE IF NOT EXISTS suppliers (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -143,6 +146,7 @@ function createDatabase(databasePath) {
   if (!db.prepare('PRAGMA table_info(cards)').all().some((column) => column.name === 'order_id')) {
     db.exec('ALTER TABLE cards ADD COLUMN order_id INTEGER REFERENCES supplier_orders(id)');
   }
+  migrateCompanies(db);
   for (const table of ['cards', 'supplier_orders']) {
     if (!db.prepare(`PRAGMA table_info(${table})`).all().some((column) => column.name === 'supplier_id')) {
       db.exec(`ALTER TABLE ${table} ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id)`);
@@ -205,6 +209,35 @@ function createDatabase(databasePath) {
     const supplier = db.prepare('SELECT id, name, contact, notes, active FROM suppliers WHERE id = ?').get(supplierId);
     if (!supplier) throw new Error('Supplier not found.');
     return { ...supplier, active: Boolean(supplier.active) };
+  }
+
+  function getCompany(companyId) {
+    if (!Number.isSafeInteger(companyId) || companyId < 1) throw new Error('Select a company.');
+    const company = db.prepare('SELECT id, name FROM companies WHERE id = ?').get(companyId);
+    if (!company) throw new Error('Company not found.');
+    return company;
+  }
+
+  const saveCompany = db.transaction(({ id, name } = {}) => {
+    name = String(name ?? '').trim();
+    if (!name) throw new Error('Company name is required.');
+    if (id !== undefined) getCompany(id);
+    if (db.prepare('SELECT id FROM companies WHERE name = ? COLLATE NOCASE AND id <> ?').get(name, id ?? 0)) {
+      throw new Error('A company with this name already exists.');
+    }
+    if (id === undefined) {
+      id = Number(db.prepare('INSERT INTO companies (name) VALUES (?)').run(name).lastInsertRowid);
+    } else {
+      db.prepare('UPDATE companies SET name = ? WHERE id = ?').run(name, id);
+    }
+    return getCompany(id);
+  });
+
+  function listCompanies() {
+    return db.prepare(`
+      SELECT co.id, co.name, (SELECT COUNT(*) FROM sales s WHERE s.company_id = co.id) AS saleCount
+      FROM companies co ORDER BY co.name COLLATE NOCASE, co.id
+    `).all();
   }
 
   const saveSupplier = db.transaction(({ id, name, contact = '', notes = '' }) => {
@@ -451,14 +484,79 @@ function createDatabase(databasePath) {
     return { inserted, duplicates, invalid, order: getOrder(orderId) };
   });
 
+  function listCategories() {
+    const categories = new Map(Object.entries(categoryTags).map(([code, label]) => [code, { code, label, aliases: [] }]));
+    for (const { code } of db.prepare(`
+      SELECT category AS code FROM cards
+      UNION SELECT category AS code FROM supplier_orders
+    `).all()) {
+      if (!categories.has(code)) categories.set(code, { code, label: code, aliases: [] });
+    }
+    for (const { code, label, aliases: storedAliases } of db.prepare('SELECT code, label, aliases FROM category_overrides').all()) {
+      const aliases = JSON.parse(storedAliases);
+      if (!Array.isArray(aliases) || aliases.some((alias) => typeof alias !== 'string')) {
+        throw new Error('Invalid category aliases.');
+      }
+      categories.set(code, { code, label, aliases });
+    }
+    const deleted = new Set(db.prepare('SELECT code FROM deleted_categories').all().map(({ code }) => code));
+    return [...categories.values()].map((category) => ({ ...category, deleted: deleted.has(category.code) }));
+  }
+
+  const saveCategory = db.transaction(({ code, label, isNew } = {}) => {
+    if (typeof isNew !== 'boolean') throw new Error('Invalid category operation.');
+    if (typeof code !== 'string' || !code || (isNew && !/^[A-Z][A-Z0-9_-]{0,39}$/.test(code))) {
+      throw new Error('Category code must contain only uppercase letters, digits, hyphens or underscores.');
+    }
+    if (typeof label !== 'string' || !label.trim() || label.trim().length > 80 || /[,\r\n]/.test(label)) {
+      throw new Error('Category name is required and must be at most 80 characters without commas or line breaks.');
+    }
+    const name = label.trim();
+    const categories = listCategories();
+    const existing = categories.find((category) => category.code === code);
+    if (isNew && existing) throw new Error('Category code already exists.');
+    if (!isNew && !existing) throw new Error('Category not found.');
+    const compact = (value) => value.toUpperCase().replace(/[\s_]/g, '');
+    const reservedDefaults = Object.entries(categoryTags).map(([defaultCode, defaultLabel]) => ({ code: defaultCode, label: defaultLabel, aliases: [] }));
+    if ([...categories, ...reservedDefaults].some((category) => category.code !== code &&
+      [category.code, category.label, ...category.aliases].some((value) =>
+        compact(value) === compact(name) || compact(value) === compact(code)))) {
+      throw new Error('Category code or name conflicts with another category.');
+    }
+    const aliases = existing ? [...existing.aliases] : [];
+    if (existing && compact(existing.label) !== compact(name) &&
+      !aliases.some((alias) => compact(alias) === compact(existing.label))) {
+      aliases.push(existing.label);
+    }
+    db.prepare(`
+      INSERT INTO category_overrides (code, label, aliases) VALUES (?, ?, ?)
+      ON CONFLICT(code) DO UPDATE SET label = excluded.label, aliases = excluded.aliases
+    `).run(code, name, JSON.stringify(aliases));
+    return listCategories();
+  });
+
+  const setCategoryDeleted = db.transaction((code, deleted) => {
+    if (typeof deleted !== 'boolean') throw new Error('Invalid category operation.');
+    const category = listCategories().find((item) => item.code === code);
+    if (!category) throw new Error('Category not found.');
+    if (deleted) {
+      db.prepare('INSERT OR IGNORE INTO category_overrides (code, label, aliases) VALUES (?, ?, ?)')
+        .run(code, category.label, JSON.stringify(category.aliases));
+      db.prepare('INSERT OR IGNORE INTO deleted_categories (code) VALUES (?)').run(code);
+    } else {
+      db.prepare('DELETE FROM deleted_categories WHERE code = ?').run(code);
+    }
+    return listCategories();
+  });
+
   function listOrders({ query = '', status = '', supplierId = null } = {}) {
     const conditions = [];
     const params = {};
     if (query.trim()) {
-      const matchingCategories = Object.entries(categoryTags)
-        .filter(([, label]) => label.toLowerCase().includes(query.trim().toLowerCase()))
-        .map(([category], index) => {
-          params[`categoryLabel${index}`] = category;
+      const matchingCategories = listCategories()
+        .filter(({ label }) => label.toLowerCase().includes(query.trim().toLowerCase()))
+        .map(({ code }, index) => {
+          params[`categoryLabel${index}`] = code;
           return `@categoryLabel${index}`;
         });
       const categoryLabels = matchingCategories.length ? ` OR o.category IN (${matchingCategories.join(', ')})` : '';
@@ -484,14 +582,12 @@ function createDatabase(databasePath) {
     `).all(params);
   }
 
-  const createSale = db.transaction(({ cardIds, company, source, saleDate, exportFormat = null }) => {
+  const createSale = db.transaction(({ cardIds, companyId, source, saleDate, exportFormat = null }) => {
     const ids = [...new Set(cardIds.map(Number))];
     if (!ids.length || ids.some((id) => !Number.isSafeInteger(id) || id < 1)) {
       throw new Error('Select at least one valid card.');
     }
-    if (!String(company ?? '').trim()) {
-      throw new Error('Company name is required.');
-    }
+    const company = getCompany(companyId);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(saleDate ?? ''))) {
       throw new Error('Enter a valid sale date.');
     }
@@ -511,9 +607,9 @@ function createDatabase(databasePath) {
     }
 
     const saleResult = db.prepare(`
-      INSERT INTO sales (company, source, sale_date, export_format)
-      VALUES (?, ?, ?, ?)
-    `).run(String(company).trim(), String(source ?? '').trim(), saleDate, exportFormat);
+      INSERT INTO sales (company, company_id, source, sale_date, export_format)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(company.name, company.id, String(source ?? '').trim(), saleDate, exportFormat);
 
     const saleId = Number(saleResult.lastInsertRowid);
     const fileNumber = `P-${saleDate.replaceAll('-', '')}-${String(saleId).padStart(5, '0')}`;
@@ -529,7 +625,7 @@ function createDatabase(databasePath) {
       markSold.run(saleId, id);
     }
 
-    return { id: saleId, fileNumber, company: String(company).trim(), saleDate, count: ids.length, exportFormat };
+    return { id: saleId, fileNumber, company: company.name, companyId: company.id, saleDate, count: ids.length, exportFormat };
   });
 
   const returnCard = db.transaction((cardId) => {
@@ -550,7 +646,7 @@ function createDatabase(databasePath) {
     return { cardId };
   });
 
-  const createBulkSale = db.transaction(({ quantity, category, company, source, saleDate, exportFormat }) => {
+  const createBulkSale = db.transaction(({ quantity, category, companyId, source, saleDate, exportFormat }) => {
     if (!Number.isSafeInteger(quantity) || quantity < 1) {
       throw new Error('Enter a positive whole number of cards.');
     }
@@ -567,7 +663,7 @@ function createDatabase(databasePath) {
       throw new Error('Not enough available cards in this category.');
     }
     const sale = createSale({
-      cardIds: selected.map((card) => card.id), company, source, saleDate, exportFormat,
+      cardIds: selected.map((card) => card.id), companyId, source, saleDate, exportFormat,
     });
     return { sale: { ...sale, source: String(source ?? '').trim() }, cards: getSaleCards(sale.id).cards };
   });
@@ -663,9 +759,10 @@ function createDatabase(databasePath) {
         c.expires_on AS expiresOn, c.batch, ${CARD_SOURCE_SQL} AS source,
         ${CARD_SOURCE_SQL} AS supplier, c.supplier_id AS supplierId, c.status,
         c.imported_at AS importedAt, s.id AS saleId, s.file_number AS printId,
-        s.company, s.sale_date AS saleDate
+        COALESCE(co.name, s.company) AS company, s.sale_date AS saleDate
       FROM cards c
       LEFT JOIN sales s ON c.sale_id = s.id
+      LEFT JOIN companies co ON co.id = s.company_id
       LEFT JOIN suppliers sp ON c.supplier_id = sp.id
       ${where}
       ORDER BY c.id DESC
@@ -703,9 +800,10 @@ function createDatabase(databasePath) {
           c.expires_on AS expiresOn, c.batch, ${CARD_SOURCE_SQL} AS source,
           ${CARD_SOURCE_SQL} AS supplier, c.supplier_id AS supplierId, c.status,
           c.imported_at AS importedAt, s.id AS saleId, s.file_number AS printId,
-          s.company, s.sale_date AS saleDate
+          COALESCE(co.name, s.company) AS company, s.sale_date AS saleDate
         FROM cards c
         LEFT JOIN sales s ON c.sale_id = s.id
+        LEFT JOIN companies co ON co.id = s.company_id
         LEFT JOIN suppliers sp ON c.supplier_id = sp.id
         WHERE c.id IN (${placeholders})
         ORDER BY c.id DESC
@@ -718,7 +816,7 @@ function createDatabase(databasePath) {
     const conditions = [];
     const params = {};
     if (query.trim()) {
-      conditions.push('(s.company LIKE @query OR s.source LIKE @query OR s.file_number LIKE @query)');
+      conditions.push('(COALESCE(co.name, s.company) LIKE @query OR s.source LIKE @query OR s.file_number LIKE @query)');
       params.query = `%${query.trim()}%`;
     }
     if (fromDate) {
@@ -731,10 +829,11 @@ function createDatabase(databasePath) {
     }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     return db.prepare(`
-      SELECT s.id, s.file_number AS fileNumber, s.company, s.source,
+      SELECT s.id, s.file_number AS fileNumber, COALESCE(co.name, s.company) AS company, s.company_id AS companyId, s.source,
         s.sale_date AS saleDate, s.export_format AS exportFormat, s.created_at AS createdAt, COUNT(c.card_id) AS count,
         json_group_array(DISTINCT inventory.category) FILTER (WHERE inventory.category IS NOT NULL) AS categoriesJson
       FROM sales s
+      LEFT JOIN companies co ON co.id = s.company_id
       LEFT JOIN sale_cards c ON c.sale_id = s.id
       LEFT JOIN cards inventory ON inventory.id = c.card_id
       ${where}
@@ -748,8 +847,9 @@ function createDatabase(databasePath) {
 
   function getSaleCards(saleId) {
     const sale = db.prepare(`
-      SELECT id, file_number AS fileNumber, company, source, sale_date AS saleDate, export_format AS exportFormat
-      FROM sales WHERE id = ?
+      SELECT s.id, s.file_number AS fileNumber, COALESCE(co.name, s.company) AS company,
+        s.company_id AS companyId, s.source, s.sale_date AS saleDate, s.export_format AS exportFormat
+      FROM sales s LEFT JOIN companies co ON co.id = s.company_id WHERE s.id = ?
     `).get(Number(saleId));
     if (!sale) return null;
     const cards = db.prepare(`
@@ -774,7 +874,10 @@ function createDatabase(databasePath) {
       DELETE FROM cards;
       DELETE FROM supplier_orders;
       DELETE FROM sales;
+      DELETE FROM companies;
       DELETE FROM suppliers;
+      DELETE FROM deleted_categories;
+      DELETE FROM category_overrides;
     `);
   });
 
@@ -791,6 +894,11 @@ function createDatabase(databasePath) {
     },
     importCards: (cards, metadata = {}) => importCards.immediate(cards, metadata),
     listOrders,
+    listCompanies,
+    saveCompany: (company) => saveCompany.immediate(company),
+    listCategories,
+    saveCategory: (category) => saveCategory.immediate(category),
+    setCategoryDeleted: (code, deleted) => setCategoryDeleted.immediate(code, deleted),
     listSuppliers,
     saveSupplier: (supplier) => saveSupplier.immediate(supplier),
     setSupplierActive: (supplierId, active) => setSupplierActive.immediate(supplierId, active),

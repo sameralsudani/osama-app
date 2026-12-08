@@ -925,6 +925,102 @@ button:disabled {
   font-size: 11px;
 }
 
+.searchable-select {
+  position: relative;
+  display: inline-flex;
+  min-width: 120px;
+  max-width: 100%;
+}
+
+.searchable-select input {
+  width: 100%;
+  min-width: 0;
+  height: 39px;
+  padding: 0 11px;
+  padding-inline-end: 30px;
+  border: 1px solid #e5e8f0;
+  border-radius: 7px;
+  outline: 0;
+  color: #30394f;
+  background: #fff;
+  font: inherit;
+}
+
+.searchable-select input:focus {
+  border-color: #9b87e5;
+  box-shadow: 0 0 0 3px #8f7ade1c;
+}
+
+.searchable-select input[aria-invalid="true"] {
+  border-color: #b34e5b;
+}
+
+.searchable-select input:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
+.searchable-select-arrow {
+  position: absolute;
+  top: 50%;
+  inset-inline-end: 10px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.form-grid .searchable-select input,
+.sale-modal .searchable-select input {
+  padding-inline-end: 30px;
+}
+
+.pagination .searchable-select {
+  width: 110px;
+  min-width: 0;
+}
+
+.pagination .searchable-select input {
+  height: 32px;
+}
+
+.searchable-select-popper {
+  z-index: 20;
+  min-width: 120px;
+  color: #30394f;
+  font: 11px "Segoe UI", Tahoma, Arial, sans-serif;
+}
+
+.searchable-select-options,
+.searchable-select-empty {
+  max-height: 240px;
+  overflow: auto;
+  margin: 4px 0 0;
+  padding: 4px;
+  border: 1px solid #e5e8f0;
+  border-radius: 7px;
+  background: #fff;
+  box-shadow: 0 6px 18px #20283c33;
+  list-style: none;
+}
+
+.searchable-select-options li,
+.searchable-select-empty {
+  padding: 8px;
+}
+
+.searchable-select-options li {
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.searchable-select-options li[aria-selected="true"],
+.searchable-select-options li.Mui-focused {
+  background: #eee9ff;
+}
+
+.searchable-select-options li.Mui-focusVisible {
+  outline: 2px solid #9b87e5;
+}
+
 .filter-row select:focus,
 .pagination select:focus,
 .date-filter input:focus {

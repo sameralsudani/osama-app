@@ -1,10 +1,16 @@
-import { cleanup } from '@testing-library/react';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach } from 'vitest';
 import { messages } from '../i18n.js';
+import categoryTags from '../../electron/assets/category-tags.json';
 
 afterEach(cleanup);
 
 export const t = messages.en;
+export function chooseOption(input, label) {
+  fireEvent.focus(input);
+  fireEvent.click(screen.getByRole('option', { name: label }));
+}
+export const categories = Object.entries(categoryTags).map(([code, label]) => ({ code, label, aliases: [], deleted: false }));
 export const renderIdentifier = (value) => value || '—';
 export const dashboard = {
   total: 3, available: 2, sold: 1, soldToday: 1,

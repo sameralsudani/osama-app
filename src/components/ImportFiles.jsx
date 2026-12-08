@@ -1,6 +1,6 @@
 import { FiFileText, FiTrash2, FiUploadCloud } from 'react-icons/fi';
-import categoryTags from '../../electron/assets/category-tags.json';
-import { getCategoryLabel } from '../utils.js';
+import { getCategoryCodes, getCategoryLabel } from '../utils.js';
+import SearchableSelect from './SearchableSelect.jsx';
 
 export default function ImportFiles({ queue, t, dashboard, suppliers, loadingSuppliers, importMetadata, setImportMetadata, onManageSuppliers }) {
   const { importRows, loadingImportFiles, uploadingImports, addImportFiles, removeImportRow,
@@ -49,10 +49,10 @@ export default function ImportFiles({ queue, t, dashboard, suppliers, loadingSup
             <p className="paste-hint">{t.pasteInstructions}</p>
             <div className="form-grid paste-fields">
               <label>{t.category}
-                <select required disabled={loadingImportFiles || uploadingImports} value={pasteCategory} onChange={(event) => setPasteCategory(event.target.value)}>
+                <SearchableSelect t={t} required disabled={loadingImportFiles || uploadingImports} value={pasteCategory} onChange={(event) => setPasteCategory(event.target.value)}>
                   <option value="">{t.chooseCategory}</option>
-                  {[...new Set([...Object.keys(categoryTags), ...dashboard.categories.map((item) => item.category)])].map((category) => <option key={category} value={category}>{getCategoryLabel(category)}</option>)}
-                </select>
+                  {[...new Set([...getCategoryCodes(), ...dashboard.categories.map((item) => item.category)])].map((category) => <option key={category} value={category}>{getCategoryLabel(category)}</option>)}
+                </SearchableSelect>
               </label>
             </div>
             <label className="paste-input">{t.pasteTextLabel}
@@ -71,10 +71,10 @@ export default function ImportFiles({ queue, t, dashboard, suppliers, loadingSup
         </div>
       </div>
       <div className="form-grid">
-        <label>{t.supplierCompany}<select disabled={loadingSuppliers || uploadingImports} value={importMetadata.supplierId} onChange={(event) => setImportMetadata({ supplierId: event.target.value })}>
+        <label>{t.supplierCompany}<SearchableSelect t={t} disabled={loadingSuppliers || uploadingImports} value={importMetadata.supplierId} onChange={(event) => setImportMetadata({ supplierId: event.target.value })}>
           <option value="">{t.supplierSelectPlaceholder}</option>
           {suppliers.filter((supplier) => supplier.active).map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}
-        </select></label>
+        </SearchableSelect></label>
       </div>
       <button className="text-button" onClick={onManageSuppliers}>{t.manageSuppliers}</button>
       <div className="import-footer"><p>{t.importNote}</p></div>

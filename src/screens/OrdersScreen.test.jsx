@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import OrdersScreen from './OrdersScreen.jsx';
-import { renderIdentifier, t } from './test-helpers.jsx';
+import { chooseOption, renderIdentifier, t } from './test-helpers.jsx';
 
 const orders = [
   { id: 1, orderNumber: 'ORD-1', company: 'Supplier A', category: 'EV1', quantity: 2, orderDate: '2025-01-01', batch: 'B1', status: 'pending' },
@@ -21,8 +21,8 @@ describe('OrdersScreen', () => {
     const p = props();
     render(<OrdersScreen {...p} />);
     fireEvent.change(screen.getByPlaceholderText(t.orderSearch), { target: { value: 'ORD' } });
-    fireEvent.change(screen.getByLabelText(t.status), { target: { value: 'completed' } });
-    fireEvent.change(screen.getByLabelText(t.supplierCompany), { target: { value: '1' } });
+    chooseOption(screen.getByLabelText(t.status), t.orderStatuses.completed);
+    chooseOption(screen.getByLabelText(t.supplierCompany), 'Supplier A');
     expect(p.filters.setOrderSearch).toHaveBeenCalledWith('ORD');
     expect(p.filters.setOrderStatus).toHaveBeenCalledWith('completed');
     expect(p.filters.setOrderSupplier).toHaveBeenCalledWith('1');

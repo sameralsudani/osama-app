@@ -152,7 +152,8 @@ test('reset IPC requires confirmation and a verified backup, preserves settings,
   let snapshot;
   try {
     seed.importCards([{ serial: '12345678901', pin: '01234567890123', category: 'EV5' }], { supplier: 'Supplier', batch: 'BATCH-1' });
-    const sale = seed.recordSale({ cardIds: [1], company: 'Buyer', saleDate: '2026-12-01' });
+    const company = seed.saveCompany({ name: 'Buyer' });
+    const sale = seed.recordSale({ cardIds: [1], companyId: company.id, saleDate: '2026-12-01' });
     seed.close();
     seed = null;
     const handlers = new Map();
@@ -304,6 +305,7 @@ test('PDF export and sale printing use receipt pages and reject invalid output',
       if (id === 'node:fs/promises') return { writeFile: async (...args) => writes.push(args) };
       if (id === './database.cjs') return {
         createDatabase: () => ({
+          listCategories: () => [{ code: 'EV5', label: 'Custom 5' }, { code: 'EV10', label: '10000IQD' }],
           getSaleCards: (saleId) => [7, 9].includes(saleId) ? {
             sale: { id: saleId, fileNumber: `P-20261201-0000${saleId}`, company: 'Buyer', saleDate: '2026-12-01' },
             cards: [
@@ -334,6 +336,7 @@ test('PDF export and sale printing use receipt pages and reject invalid output',
   assert.equal(destroyed, 1);
   overflow = false;
   assert.equal((await save(null, input)).canceled, false);
+  assert.ok(documentHtml.includes('Custom 5'));
   assert.match(documentHtml, /Generated: <span dir="ltr">\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} (?:AM|PM)<\/span>/);
   assert.equal(pdfOptions.pageSize.width, 53000);
   assert.equal(pdfOptions.pageSize.height, 100000);

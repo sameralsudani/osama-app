@@ -13,8 +13,36 @@ import {
   pdfFileName,
   parseUploadedSheet,
   parseUploadedTextFile,
+  setCategoryRegistry,
   txtFileName,
 } from './utils.js';
+
+test('managed categories resolve codes and denominations while retaining built-in import aliases', () => {
+  const registry = Object.entries(categoryTags).map(([code, label]) => ({ code, label }));
+  setCategoryRegistry([...registry.map((item) => item.code === 'EV70' ? { ...item, label: 'Seventy' } : item), { code: 'CUSTOM', label: 'Eighty', aliases: ['80000IQD'], deleted: true }]);
+  try {
+    const text = [
+      'SerialNumber,PIN,Denomination,Currency,ExpiryDate,ProductSKU,State,OwnerId',
+      '12345678901,012345678901234,80000.00,IQD,2028-07-31,CUSTOM,3,1549',
+      '12345678902,112345678901234,80000.00,IQD,2028-07-31,IOD,3,1549',
+      '12345678903,212345678901234,70000.00,IQD,2028-07-31,IOD,3,1549',
+      '12345678904,312345678901234,0,IQD,2028-07-31,70000IQD,3,1549',
+    ].join('\n');
+    const rows = parseUploadedTextFile(text, 'cards.txt').rows;
+    assert.deepEqual(rows.map((row) => row.split(',')[3]), ['CUSTOM', 'CUSTOM', 'EV70', 'EV70']);
+    assert.equal(getCategoryLabel('CUSTOM'), 'Eighty');
+    assert.equal(getCategoryLabel('EV70'), 'Seventy');
+    const exported = cardExportRows([{ serial: '12345678901', pin: '012345678901234', category: 'EV70' }])[0];
+    assert.equal(exported.Denomination, 'Seventy');
+    assert.equal(exported.ProductSKU, 'Seventy');
+    assert.equal(parseUploadedTextFile([
+      'SerialNumber,PIN,Denomination,Currency,ExpiryDate,ProductSKU,State,OwnerId',
+      '12345678905,412345678901234,Seventy,IQD,2028-07-31,Seventy,3,1549',
+    ].join('\n'), 'renamed.csv').rows[0].split(',')[3], 'EV70');
+  } finally {
+    setCategoryRegistry(registry);
+  }
+});
 
 test('formats order creation times in the user timezone, including date changes', () => {
   const previous = process.env.TZ;
@@ -317,6 +345,114 @@ test('parses header-based TXT rows and infers EV5 from denomination', () => {
 
   assert.equal(pinLength, 18);
   assert.deepEqual(rows, ['80411379303,040991428504970240,2028-10-31,EV5']);
+});
+
+test('imports header-based 500000 IQD TXT cards once using the product category', () => {
+  const text = [
+    'SerialNumber,PIN,Denomination,Currency,ExpiryDate,ProductSKU,State,OwnerId',
+    '12345678901,012345678901234,500000.00,IQD,2028-07-31T00:00:00,EV500K,3,1551',
+    '12345678902,112345678901234,500000.00,IQD,2028-07-31T00:00:00,EV500K,3,1551',
+  ].join('\n');
+  const expected = [
+    '12345678901,012345678901234,2028-07-31,EV500',
+    '12345678902,112345678901234,2028-07-31,EV500',
+  ];
+  assert.deepEqual(parseUploadedTextFile(text, '500k.txt'), { rows: expected, pinLength: 15 });
+  assert.equal(getCategoryLabel('EV500'), '500000IQD');
+});
+
+test('uses 500000 IQD denomination when a structured product code is unrecognized', () => {
+  const text = [
+    'SerialNumber,PIN,Denomination,ExpiryDate,ProductSKU',
+    '12345678901,012345678901234,500000.00,2028-07-31,IOD',
+  ].join('\n');
+  assert.deepEqual(parseUploadedTextFile(text, 'cards.txt').rows, [
+    '12345678901,012345678901234,2028-07-31,EV500',
+  ]);
+});
+
+test('imports 200000 IQD CSV cards using SKU or denomination without changing PINs', () => {
+  const text = [
+    'SerialNumber,PIN,Denomination,Currency,ExpiryDate,ProductSKU,State,OwnerId',
+    '12345678901,012345678901234,200000,IQD,2028-07-31T00:00:00,EV200K,3,1549',
+    '12345678902,112345678901234,200000,IQD,2028-07-31T00:00:00,IOD,3,1549',
+  ].join('\n');
+  assert.deepEqual(parseUploadedTextFile(text, '200k.csv'), {
+    rows: [
+      '12345678901,012345678901234,2028-07-31,EV200',
+      '12345678902,112345678901234,2028-07-31,EV200',
+    ],
+    pinLength: 15,
+  });
+  assert.equal(getCategoryLabel('EV200'), '200000IQD');
+});
+
+test('imports 150000 IQD CSV cards using SKU or denomination without changing PINs', () => {
+  const text = [
+    'SerialNumber,PIN,Denomination,Currency,ExpiryDate,ProductSKU,State,OwnerId',
+    '12345678901,012345678901234,150000,IQD,2028-07-31T00:00:00,EV150K,3,1549',
+    '12345678902,112345678901234,150000,IQD,2028-07-31T00:00:00,IOD,3,1549',
+  ].join('\n');
+  assert.deepEqual(parseUploadedTextFile(text, '150.csv'), {
+    rows: [
+      '12345678901,012345678901234,2028-07-31,EV150',
+      '12345678902,112345678901234,2028-07-31,EV150',
+    ],
+    pinLength: 15,
+  });
+  assert.equal(getCategoryLabel('EV150'), '150000IQD');
+});
+
+test('imports 30000 IQD CSV cards using SKU or denomination without changing PINs', () => {
+  const text = [
+    'SerialNumber,PIN,Denomination,Currency,ExpiryDate,ProductSKU,State,OwnerId',
+    '12345678901,012345678901234,30000,IQD,2028-07-31T00:00:00,EV30K,3,1549',
+    '12345678902,112345678901234,30000,IQD,2028-07-31T00:00:00,IOD,3,1549',
+  ].join('\n');
+  assert.deepEqual(parseUploadedTextFile(text, '30.csv'), {
+    rows: [
+      '12345678901,012345678901234,2028-07-31,EV30',
+      '12345678902,112345678901234,2028-07-31,EV30',
+    ],
+    pinLength: 15,
+  });
+  assert.equal(getCategoryLabel('EV30'), '30000IQD');
+});
+
+test('imports 70000 IQD TXT cards using SKU or denomination without changing PINs', () => {
+  const text = [
+    'SerialNumber,PIN,Denomination,Currency,ExpiryDate,ProductSKU,State,OwnerId',
+    '12345678901,012345678901234,70000.00,IQD,2028-07-31T00:00:00,EV70K,3,1549',
+    '12345678902,112345678901234,70000.00,IQD,2028-07-31T00:00:00,IOD,3,1549',
+    '12345678903,212345678901234,35000.00,IQD,2028-07-31T00:00:00,IOD,3,1549',
+  ].join('\n');
+  assert.deepEqual(parseUploadedTextFile(text, '70.txt'), {
+    rows: [
+      '12345678901,012345678901234,2028-07-31,EV70',
+      '12345678902,112345678901234,2028-07-31,EV70',
+      '12345678903,212345678901234,2028-07-31,EV35',
+    ],
+    pinLength: 15,
+  });
+  assert.equal(getCategoryLabel('EV70'), '70000IQD');
+});
+
+test('does not create a second category from a conflicting denomination', () => {
+  const text = [
+    'SerialNumber,PIN,Denomination,ExpiryDate,ProductSKU',
+    '12345678901,012345678901234,100000.00,2028-07-31,EV500K',
+  ].join('\n');
+  assert.deepEqual(parseUploadedTextFile(text, 'cards.txt').rows, [
+    '12345678901,012345678901234,2028-07-31,EV500',
+  ]);
+});
+
+test('does not label an unknown high denomination as 100000 IQD', () => {
+  const text = [
+    'SerialNumber,PIN,Denomination,ExpiryDate,ProductSKU',
+    '12345678901,012345678901234,300000.00,2028-07-31,IOD',
+  ].join('\n');
+  assert.deepEqual(parseUploadedTextFile(text, 'cards.txt').rows, []);
 });
 
 test('parses three-column TXT rows and infers EV40 from the filename', () => {

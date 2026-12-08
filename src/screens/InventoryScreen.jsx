@@ -1,5 +1,6 @@
 import { FiDownload, FiFileText, FiPrinter, FiSearch, FiShoppingBag } from 'react-icons/fi';
 import CardTable from '../components/CardTable.jsx';
+import SearchableSelect from '../components/SearchableSelect.jsx';
 import { PageIntro } from '../components/PageHeadings.jsx';
 import { getCategoryLabel } from '../utils.js';
 
@@ -15,13 +16,13 @@ export default function InventoryScreen({ t, dashboard, cards, totalCards, filte
             <FiSearch />
             <input value={search} onChange={(event) => { setSearch(event.target.value); setOffset(0); }} placeholder={t.searchCard} />
           </label>
-          <select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setOffset(0); }} aria-label={t.status}>
+          <SearchableSelect t={t} value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setOffset(0); }} aria-label={t.status}>
             <option value="">{t.allStatuses}</option><option value="available">{t.available}</option><option value="sold">{t.sold}</option>
-          </select>
-          <select value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setOffset(0); }} aria-label={t.category}>
+          </SearchableSelect>
+          <SearchableSelect t={t} value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setOffset(0); }} aria-label={t.category}>
             <option value="">{t.allCategories}</option>
             {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{getCategoryLabel(item.category)}</option>)}
-          </select>
+          </SearchableSelect>
         </div>
         {selectedIds.length > 0 && (
           <div className="selection-bar">

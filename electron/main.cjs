@@ -41,7 +41,8 @@ async function runAutomaticBackup() {
 
 async function withCardDocument({ title, sale, cards, language }, action) {
   if (!Array.isArray(cards) || !cards.length) throw new Error('There are no cards to export.');
-  const html = buildCardPdfHtml({ title, sale, cards, language });
+  const categoryTags = Object.fromEntries(database.listCategories().map(({ code, label }) => [code, label]));
+  const html = buildCardPdfHtml({ title, sale, cards, language, categoryTags });
   const printWindow = new BrowserWindow({
     show: false,
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
@@ -129,6 +130,14 @@ function registerHandlers() {
   handle('orders:cancel', (_event, orderId) => database.cancelOrder(orderId));
   handle('orders:delete', (_event, orderId, expectedCardCount) => database.deleteOrder(orderId, expectedCardCount));
   handle('orders:fulfill', (_event, orderId, cards) => database.fulfillOrder(orderId, cards));
+  handle('categories:list', () => database.listCategories());
+  handle('categories:save', (_event, category) => database.saveCategory(category));
+  handle('categories:set-deleted', (_event, code, deleted) => database.setCategoryDeleted(code, deleted));
+  handle('companies:list', () => database.listCompanies());
+  handle('companies:save', (_event, company) => {
+    database.saveCompany(company);
+    return database.listCompanies();
+  });
   handle('suppliers:list', () => database.listSuppliers());
   handle('suppliers:save', (_event, supplier) => database.saveSupplier(supplier));
   handle('suppliers:set-active', (_event, supplierId, active) => database.setSupplierActive(supplierId, active));
@@ -258,7 +267,7 @@ function registerHandlers() {
       const confirmation = await dialog.showMessageBox(mainWindow, {
         type: 'warning',
         title: english ? 'Reset all data' : 'إعادة تعيين جميع البيانات',
-        message: english ? 'Delete all cards, sales, orders, and suppliers?' : 'هل تريد حذف جميع البطاقات والمبيعات والطلبات والموردين؟',
+        message: english ? 'Delete all cards, sales, orders, suppliers, companies, and category customizations?' : 'هل تريد حذف جميع البطاقات والمبيعات والطلبات والموردين والشركات وتخصيصات الفئات؟',
         detail: english
           ? 'This removes all current data. A verified safety backup will be saved first. Automatic backup settings and existing backups will be kept, and identifiers will continue from their current numbers. The app will reload and any unuploaded files will be cleared.'
           : 'سيُحذف كل البيانات الحالية. ستُحفظ نسخة أمان متحقق منها أولًا. ستبقى إعدادات النسخ التلقائي والنسخ الموجودة، وستستمر المعرّفات بأرقام جديدة. ستُعاد تحميل واجهة التطبيق وستُزال الملفات التي لم تُرفع.',

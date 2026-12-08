@@ -1,6 +1,7 @@
 import { FiDownload, FiPrinter, FiSearch, FiX } from 'react-icons/fi';
 import CardTable from '../components/CardTable.jsx';
 import ListPagination from '../components/ListPagination.jsx';
+import SearchableSelect from '../components/SearchableSelect.jsx';
 import { PageIntro } from '../components/PageHeadings.jsx';
 import { getCategoryLabel } from '../utils.js';
 
@@ -56,10 +57,10 @@ export default function SalesScreen({ t, direction, sales, filters, pagination, 
           <p className="detail-meta">{t.saleSource}: {selectedSaleRecord.source || '—'} <span>·</span> {t.date}: {selectedSaleRecord.saleDate} <span>·</span> {t.cards}: {visibleSaleCards.length}</p>
           {saleCategories.length > 1 && (
             <label>{t.saleCategory}
-              <select value={saleCategory} onChange={(event) => { setSaleCategory(event.target.value); setSaleCardsOffset(0); }}>
+              <SearchableSelect t={t} value={saleCategory} onChange={(event) => { setSaleCategory(event.target.value); setSaleCardsOffset(0); }}>
                 <option value="">{t.chooseSaleCategory}</option>
                 {saleCategories.map((category) => <option key={category} value={category}>{getCategoryLabel(category)}</option>)}
-              </select>
+              </SearchableSelect>
             </label>
           )}
           <div className="export-actions">

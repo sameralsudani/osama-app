@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import SuppliersScreen from './SuppliersScreen.jsx';
-import { t } from './test-helpers.jsx';
+import { chooseOption, t } from './test-helpers.jsx';
 
 const suppliers = [
   { id: 1, name: 'Supplier A', active: true, orderCount: 1, totalCards: 2, availableCards: 1, soldCards: 1 },
@@ -21,7 +21,7 @@ describe('SuppliersScreen', () => {
     const p = props();
     render(<SuppliersScreen {...p} />);
     fireEvent.change(screen.getByPlaceholderText(t.supplierSearch), { target: { value: 'Supplier' } });
-    fireEvent.change(screen.getByLabelText(t.status), { target: { value: 'inactive' } });
+    chooseOption(screen.getByLabelText(t.status), t.supplierInactive);
     expect(p.filters.setSupplierSearch).toHaveBeenCalledWith('Supplier');
     expect(p.filters.setSupplierStatus).toHaveBeenCalledWith('inactive');
     expect(p.pagination.setSupplierOffset).toHaveBeenCalledTimes(2);

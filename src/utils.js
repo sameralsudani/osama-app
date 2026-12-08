@@ -1,7 +1,17 @@
 /* eslint-disable no-loop-func */
 /* eslint-disable no-undef */
 import * as XLSX from 'xlsx';
-import categoryTags from '../electron/assets/category-tags.json' with { type: 'json' };
+import defaultCategoryTags from '../electron/assets/category-tags.json' with { type: 'json' };
+
+let categoryTags = defaultCategoryTags;
+let categoryAliases = [];
+
+export function setCategoryRegistry(categories) {
+  categoryTags = Object.fromEntries(categories.map(({ code, label }) => [code, label]));
+  categoryAliases = categories.flatMap(({ code, aliases = [] }) => aliases.map((alias) => [code, alias]));
+}
+
+export const getCategoryCodes = () => Object.keys(categoryTags);
 
 export const today = () => {
   const date = new Date();
@@ -259,9 +269,18 @@ const normalizeVoucherCategory = (value) => {
   if (!normalized) return null;
 
   const compact = normalized.replace(/\s+/g, '').replace(/_/g, '');
+  const codeMatch = Object.keys(categoryTags).find((code) =>
+    code.toUpperCase().replace(/[\s_]/g, '') === compact);
+  if (codeMatch) return codeMatch;
   const tagMatch = Object.entries(categoryTags).find(([, tag]) =>
     tag.toUpperCase().replace(/[\s_]/g, '') === compact);
   if (tagMatch) return tagMatch[0];
+  const aliasMatch = categoryAliases.find(([, alias]) =>
+    alias.toUpperCase().replace(/[\s_]/g, '') === compact);
+  if (aliasMatch) return aliasMatch[0];
+  const defaultTagMatch = Object.entries(defaultCategoryTags).find(([, tag]) =>
+    tag.toUpperCase().replace(/[\s_]/g, '') === compact);
+  if (defaultTagMatch) return defaultTagMatch[0];
 
   if (compact.includes('E100K') || /(?:^|[^A-Z0-9])100K(?:$|[^A-Z0-9])|(?:^|[^A-Z0-9])EV1H(?:$|[^A-Z0-9])/.test(compact)) {
     return 'EV1H';
@@ -301,6 +320,13 @@ const normalizeVoucherCategory = (value) => {
   if (!amountMatch) return null;
 
   const amount = Number(amountMatch[1]);
+  const exactCategory = Object.entries(categoryTags).find(([, tag]) =>
+    tag.toUpperCase() === `${amount}IQD`)?.[0]
+    || categoryAliases.find(([, alias]) => alias.toUpperCase() === `${amount}IQD`)?.[0]
+    || Object.entries(defaultCategoryTags).find(([category, tag]) =>
+      category.startsWith('EV') && tag === `${amount}IQD`)?.[0];
+  if (exactCategory) return exactCategory;
+  if (amount > 100000) return null;
   if (amount >= 95000) return 'EV1H';
   if (amount >= 45000) return 'EV50';
   if (amount >= 35000) return 'EV40';
@@ -338,9 +364,7 @@ const parseSerialVoucherRows = (rows, pinLength, selectedCategory = '') => {
     .filter(Boolean);
 };
 
-const parseStructuredVoucherRows = (rows, pinLength, selectedCategory = '') => {
-  const resolveCategoryFromText = (value) => normalizeVoucherCategory(value);
-
+const getStructuredVoucherColumns = (rows) => {
   const normalizeHeader = (header) =>
     String(header).replace(/[\s_-]/g, '').toLowerCase();
   const headers = rows[0]?.map(normalizeHeader) || [];
@@ -351,9 +375,16 @@ const parseStructuredVoucherRows = (rows, pinLength, selectedCategory = '') => {
   const expiryIndex = findIndex(['expirydate', 'expirationdate', 'expiry']);
   const productIndex = findIndex(['productsku', 'product', 'category', 'productcode']);
   const denominationIndex = findIndex(['denomination', 'amount', 'value']);
-
   const hasHeaders = serialIndex !== undefined && pinIndex !== undefined &&
     (productIndex !== undefined || denominationIndex !== undefined);
+
+  return { serialIndex, pinIndex, expiryIndex, productIndex, denominationIndex, hasHeaders };
+};
+
+const parseStructuredVoucherRows = (rows, pinLength, selectedCategory = '', padMissingLeadingZero = true) => {
+  const resolveCategoryFromText = (value) => normalizeVoucherCategory(value);
+  const { serialIndex, pinIndex, expiryIndex, productIndex, denominationIndex, hasHeaders } =
+    getStructuredVoucherColumns(rows);
 
   const parseRow = (row) => {
     let serial;
@@ -389,7 +420,7 @@ const parseStructuredVoucherRows = (rows, pinLength, selectedCategory = '') => {
         ? normalizedProductSku
         : null);
 
-    if (!selectedCategory && expirationDate && /^\d+$/.test(pin) && !pin.startsWith('0') && pin.length === pinLength - 1) {
+    if (padMissingLeadingZero && !selectedCategory && expirationDate && /^\d+$/.test(pin) && !pin.startsWith('0') && pin.length === pinLength - 1) {
       pin = pin.padStart(pinLength, '0');
     }
 
@@ -1684,6 +1715,16 @@ export const parseUploadedTextFile = (text, fileName = '', selectedCategory = ''
 
   const metadataRows = parseMetadataTxtRows(rows, selectedCategory);
   if (metadataRows) return metadataRows;
+
+  if (getStructuredVoucherColumns(rows).hasHeaders) {
+    const entries = [13, 14, 15, 16, 17, 18].flatMap((pinLength) =>
+      parseStructuredVoucherRows(rows, pinLength, selectedCategory, false));
+    const uniqueRows = [...new Set(entries)];
+    return {
+      rows: uniqueRows,
+      pinLength: uniqueRows.reduce((longest, row) => Math.max(longest, row.split(',')[1].length), 0) || null,
+    };
+  }
 
   const candidateEntries = [];
 

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import SalesScreen from './SalesScreen.jsx';
-import { cards, renderIdentifier, sales, t } from './test-helpers.jsx';
+import { cards, chooseOption, renderIdentifier, sales, t } from './test-helpers.jsx';
 
 function props() {
   return {
@@ -25,7 +25,7 @@ describe('SalesScreen', () => {
     render(<SalesScreen {...p} />);
     const saleRow = screen.getByText('PRINT-2').closest('tr');
     fireEvent.click(within(saleRow).getByRole('button', { name: t.viewDetails }));
-    fireEvent.change(screen.getByLabelText(t.saleCategory), { target: { value: 'EV2' } });
+    chooseOption(screen.getByLabelText(t.saleCategory), '2000IQD');
     fireEvent.click(screen.getByRole('button', { name: `${t.export} CSV` }));
     fireEvent.click(screen.getByRole('button', { name: t.printCards }));
     fireEvent.click(screen.getByRole('button', { name: t.close }));

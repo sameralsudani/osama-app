@@ -2,6 +2,8 @@
 
 This guide covers launching the app and working with inventory, sales, exports, and reports. The interface starts in Arabic. Use the language button at the top of the window to switch between Arabic and English; refreshing or restarting returns it to Arabic.
 
+Dropdowns are searchable: click a field and type part of a name or value, then select a matching option with the mouse or arrow keys and Enter. Press Escape to cancel an unfinished search. Typed text is not a selection; choose an option before submitting a form.
+
 ## 1. Launch the app
 
 ### From the project
@@ -40,7 +42,7 @@ The dashboard shows total, available, and sold cards; sales for today; inventory
 2. Use **Choose Excel and CSV files** for `.xls`, `.xlsx`, or `.csv` files, and **Choose TXT files** for `.txt` files. You can select multiple files in each section.
    Alternatively, use **Paste card content**, choose the category to apply to every pasted card, paste TXT-style content such as `serial,PIN,expiration date` per line, and choose **Add to upload queue**. Select a supplier before uploading pasted cards. Pasted cards join other queued cards in the same category; use the remove button to remove a pasted entry before upload.
 3. The app groups cards of the same category across all selected files into one queue row. Each row shows its source files, category, quantity, detected expiration dates, and automatically generated batch number in `YYYYMMDD-001` format. If the cards have different dates, each distinct detected date is shown.
-4. Select an active **Supplier** from the managed list, then choose **Upload all** or **Upload** on an individual category row to import only that category. If any cards lack an expiration date, enter the missing date on that category's queue row; it applies only to cards without a date. Use **Manage suppliers** to add or edit suppliers. Supplier selection remains optional when unknown, except for pasted cards. Each category is a separate order with its own batch number. Removing a file removes its remaining cards from the queue.
+4. Select an active **Supplier** from the managed list, then choose **Upload all** or **Upload** on an individual category row to import only that category. If any pending cards lack an expiration date, the missing-expiration column appears; enter the missing date on that category's queue row. It applies only to cards without a date. Use **Manage suppliers** to add or edit suppliers. Supplier selection remains optional when unknown, except for pasted cards. Each category is a separate order with its own batch number. Removing a file removes its remaining cards from the queue.
 5. Follow each category's waiting, uploading, completed, or error status. Categories upload sequentially, and an error does not stop the others. Successfully processed categories are removed from the pending queue and are not uploaded again; fix errors and use **Upload all** or the affected row's **Upload** button to retry. Files that cannot be parsed or do not contain valid cards show an error in the selected-files list. If batch generation fails, use **Retry** on the affected row before uploading. Completed results remain visible until the queue is changed.
 6. To start over, choose **Reset upload queue** and confirm. This clears pending files and cards, completed results, and duplicate review details, but does not delete cards from inventory. Reset is unavailable while files are being prepared or uploaded.
 
@@ -48,9 +50,19 @@ The importer extracts serial number, PIN, category, and expiration date from sup
 
 When a completed category has duplicates, choose **Review duplicates** to see every skipped occurrence and the matching card's inventory details at upload time. Search by serial number or Card ID and use the page controls for longer lists. PINs are not shown. Repeated serials within the selected files also appear in the list. Review results are temporary and disappear when the queue changes or the app restarts. To review an earlier file, re-import it; cards already added since the earlier import will now also count as duplicates.
 
-Known categories are shown by their labels, such as `5000IQD`, throughout the app and in exports. Their internal codes are retained for inventory and filtering. Categories without a known label retain their original name.
+Known categories are shown by their labels, such as `30000IQD`, `70000IQD`, `150000IQD`, `200000IQD`, and `500000IQD`, throughout the app and in exports. Their internal codes are retained for inventory and filtering. For header-based TXT and CSV files, the product category is used before the denomination so each card appears in the correct category. Categories without a known label retain their original name.
 
 Every inserted card receives a generated Card ID, such as `CARD-00000001`. Importing does not delete existing data.
+
+### Categories
+
+Open **Categories** in the sidebar to search, add, or edit category names. The first column numbers the visible rows starting at 1. To add one, enter the product code used in files (uppercase letters, digits, hyphens, or underscores) and a unique display name. Codes cannot be changed after creation; editing a name leaves existing cards and orders linked to the same code. New codes and names are recognized in supported file formats and are available when pasting cards. Review the import queue before uploading. Previous names remain recognizable for imports after renaming and cannot be reused for another category.
+
+Edited names appear on existing records throughout the app and in new CSV exports and PDF receipts. Existing exported files are not changed. A receipt's amount is shown only when the current name has the form `70000IQD`; other names show the amount as unavailable.
+
+Category customizations are included in database backups and are cleared by **Reset all data**. Restoring an older backup without category customizations restores the built-in categories.
+
+Use **Delete** and confirm to remove a category from the current list, including built-in categories. Existing cards, orders, names, and category codes are kept, and new imports still work. Select **Deleted categories** and choose **Restore** to return it to the current list. Deleted categories remain available for pasted imports and inventory operations. Deletion status is included in backups and cleared by a data reset.
 
 ### Suppliers
 
@@ -62,6 +74,12 @@ The **Suppliers** tab manages card suppliers, separately from the company buying
 - **View orders** opens Orders filtered to that supplier. The supplier filter also includes inactive suppliers so their history remains accessible.
 - **Deactivate supplier** requires confirmation, keeps all cards and orders, and removes the supplier from new-upload choices. **Reactivate supplier** restores that choice.
 - Existing card supplier names, or legacy source values when supplier is blank, are migrated into the list automatically. Sales buyer companies are not added as suppliers. Renaming a supplier retains its stable links to cards and orders, which display the updated supplier name.
+
+### Buyer companies
+
+Open **Companies** to search, add, or edit the companies that buy cards. They are separate from card suppliers. Choose a saved company for every new sale; add it first if the list is empty.
+
+Existing nonblank buyer names from sales are added automatically, combining names that differ only by surrounding spaces or English letter case. Renaming a company updates its linked sales and current sold-card displays without changing their history. New receipts and exports use the updated name; previously exported files do not change. Buyer companies and their links are included in backups and removed by **Reset all data**.
 
 ### Supplier orders
 
@@ -97,14 +115,14 @@ To print cards for a company, select available cards and choose **Record sale & 
 
 1. In Inventory, select the available cards to sell.
 2. Select **Record Sale**.
-3. Enter the recipient company (required), sale supplier (optional), and sale date. The date defaults to today. The sale supplier is a separate free-text field and does not change the supplier recorded on each card.
+3. Select a saved recipient company (required), and enter the sale supplier (optional) and sale date. The date defaults to today. The sale supplier is a separate free-text field and does not change the supplier recorded on each card.
 4. Verify the selected-card count and choose **Confirm Sale**.
 
 Selected cards change to **Sold**, and the app creates a sale record with a file/print number such as `P-20261130-00001`.
 
 ### Sell a quantity without selecting cards
 
-Open **Bulk Sale**. Choose a category, enter the quantity (for example, 100), recipient company, optional sale supplier, and sale date. **Sale export format** defaults to **TXT**; select **PDF** if preferred. The form shows the available count for that category. Choose **Confirm sale & save TXT/PDF**.
+Open **Bulk Sale**. Choose a category, enter the quantity (for example, 100), select a saved recipient company, and enter the optional sale supplier and sale date. **Sale export format** defaults to **TXT**; select **PDF** if preferred. The form shows the available count for that category. Choose **Confirm sale & save TXT/PDF**.
 
 The app selects exactly that many of the oldest available cards (import time, then Card ID), records one sale with its chosen export format, and opens the file save dialog. TXT contains **serial number, PIN, expiration date** in that order, comma-separated and without a header. If stock has changed and there are not enough available cards, nothing is sold. Canceling or failing to save the file leaves the sale recorded; retrieve it from **Sales & Printing** to export again without creating another sale. The sales table shows the original TXT/PDF format; direct-print sales and older sales without a recorded format show a dash. To print, open the saved PDF or retrieve the sale and choose **Print cards**.
 
@@ -156,15 +174,15 @@ Data is stored in `cards.sqlite` under the application’s user-data directory:
 - Windows: `%APPDATA%\Card Inventory`
 - Linux: `~/.config/Card Inventory`
 
-Choose **Back up database** at the top of the app, then select a destination folder. The app creates a uniquely named `.sqlite` snapshot of the current database, including cards, suppliers, orders, and sale history, while the app is open. Cancelling the folder picker creates no backup. The app reports the saved location or an error; repeat the action whenever you want a manual backup.
+Choose **Back up database** at the top of the app, then select a destination folder. The app creates a uniquely named `.sqlite` snapshot of the current database, including cards, suppliers, buyer companies, orders, and sale history, while the app is open. Cancelling the folder picker creates no backup. The app reports the saved location or an error; repeat the action whenever you want a manual backup.
 
 The daily backup reminder appears in the app. Choose **Choose folder** in the reminder to enable automatic backups and create the first one immediately. The app saves verified snapshots in a `CardFlow-automatic-backups` subfolder and shows the latest location or an error. It attempts another backup 24 hours after the last one while running, or when it next opens if one was missed. Failed attempts are retried while the app is open. The app keeps the seven most recent tracked automatic backups; manual backups are never deleted. If an older tracked file was changed, replaced, or its drive is unavailable, the app reports the problem instead of deleting it. Use **Change folder** to choose another destination.
 
 Choose a secure folder on a separate drive or a trusted cloud-synced location: a backup on the same computer may be lost with it. The backup contains card PINs and other sensitive data, so restrict access and protect it appropriately.
 
-To restore in the installed app, choose **Restore backup**, select a `.sqlite` backup, and confirm the warning. Restore replaces the current data and clears unuploaded files when the app restarts. The app validates the backup and saves a safety copy of the current data in `restore-safety-backups` within the app-data directory; its location is shown after restoration. Keep this copy secure: it is on the same computer and does not protect against device failure. Backups with the current schema or the otherwise identical pre-order-timestamp schema are accepted; incompatible or corrupt files are rejected. Cancelling leaves the current data unchanged.
+To restore in the installed app, choose **Restore backup**, select a `.sqlite` backup, and confirm the warning. Restore replaces the current data and clears unuploaded files when the app restarts. The app validates the backup and saves a safety copy of the current data in `restore-safety-backups` within the app-data directory; its location is shown after restoration. Keep this copy secure: it is on the same computer and does not protect against device failure. Compatible older backups without buyer companies, category settings, or order timestamps are migrated during restore; incompatible or corrupt files are rejected. Cancelling leaves the current data unchanged.
 
-On the Home page, **Reset all data** deletes all cards, sales, orders, and suppliers after confirmation. The app first creates and verifies a safety backup in `reset-safety-backups` in the app-data directory; if backup or verification fails, nothing is deleted. The app shows the backup location and reloads, clearing unuploaded files. Existing backup files and automatic-backup settings are kept, and new identifiers continue from their previous sequences. The safety backup contains full PINs and stays on the same computer; protect it and copy it elsewhere if needed. Use **Restore backup** to recover it.
+On the Home page, **Reset all data** deletes all cards, sales, orders, suppliers, buyer companies, and category customizations after confirmation. The app first creates and verifies a safety backup in `reset-safety-backups` in the app-data directory; if backup or verification fails, nothing is deleted. The app shows the backup location and reloads, clearing unuploaded files. Existing backup files and automatic-backup settings are kept, and new identifiers continue from their previous sequences. The safety backup contains full PINs and stays on the same computer; protect it and copy it elsewhere if needed. Use **Restore backup** to recover it.
 
 ## 9. Current search limitations
 

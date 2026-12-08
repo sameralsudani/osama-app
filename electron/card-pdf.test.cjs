@@ -62,12 +62,30 @@ test('receipts show the category denomination without changing its code', () => 
     cards: [
       { category: 'EV10', cardId: 'CARD-00000001' },
       { category: 'EV50', cardId: 'CARD-00000002' },
+      { category: 'EV30', cardId: 'CARD-00000008' },
+      { category: 'EV70', cardId: 'CARD-00000009' },
+      { category: 'EV150', cardId: 'CARD-00000007' },
+      { category: 'EV200', cardId: 'CARD-00000005' },
+      { category: 'EV500', cardId: 'CARD-00000006' },
       { category: 'Custom & plan', cardId: 'CARD-00000003' },
       { category: 'EVD1', cardId: 'CARD-00000004' },
     ],
   });
+
+  test('receipts use managed category names', () => {
+    const html = buildCardPdfHtml({
+      cards: [{ category: 'EV80', cardId: 'CARD-1', pin: '1234567890123' }],
+      categoryTags: { EV80: '80000IQD' },
+    });
+    assert.ok(html.includes('AsiaCell - 80000IQD'));
+  });
   assert.ok(html.includes('AsiaCell - 10000IQD'));
   assert.ok(html.includes('AsiaCell - 50000IQD'));
+  assert.ok(html.includes('AsiaCell - 30000IQD'));
+  assert.ok(html.includes('AsiaCell - 70000IQD'));
+  assert.ok(html.includes('AsiaCell - 150000IQD'));
+  assert.ok(html.includes('AsiaCell - 200000IQD'));
+  assert.ok(html.includes('AsiaCell - 500000IQD'));
   assert.ok(html.includes('Category: <span dir="ltr">10000IQD</span>'));
   assert.ok(html.includes('Category: <span dir="ltr">Custom &amp; plan</span>'));
   assert.equal((html.match(/<strong dir="auto">Unavailable<\/strong>/g) || []).length, 2);

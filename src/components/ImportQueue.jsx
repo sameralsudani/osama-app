@@ -7,6 +7,8 @@ export default function ImportQueue({ queue, t, language, renderIdentifier }) {
   const { importOrders, loadingImportFiles, uploadingImports, uploadImportRows, importRows, completedImports,
     setResetQueueConfirmation, importExpirationDates, setImportExpirationDates, importStatuses,
     setDuplicateSearch, setDuplicateOffset, setDuplicateReview, retryImportBatch } = queue;
+  const showFallbackExpiration = importOrders.some((row) =>
+    !completedImports.has(row.category) && row.cards.some((card) => !card.expiresOn));
   return (
     <section className="panel import-queue-panel">
       <SectionHeading title={t.uploadQueueTitle} subtitle={t.uploadQueueDescription} />
@@ -23,7 +25,7 @@ export default function ImportQueue({ queue, t, language, renderIdentifier }) {
           <thead>
             <tr>
               <th>{t.rowNumber}</th><th>{t.fileNames}</th><th>{t.category}</th><th>{t.batchNumber}</th>
-              <th>{t.quantity}</th><th>{t.detectedExpirationDates}</th><th>{t.fallbackExpirationDate}</th><th>{t.status}</th><th>{t.upload}</th>
+              <th>{t.quantity}</th><th>{t.detectedExpirationDates}</th>{showFallbackExpiration && <th>{t.fallbackExpirationDate}</th>}<th>{t.status}</th><th>{t.upload}</th>
             </tr>
           </thead>
           <tbody>
@@ -42,7 +44,7 @@ export default function ImportQueue({ queue, t, language, renderIdentifier }) {
                     ? row.expirationDates.map((date) => <div key={date} dir="ltr">{date}</div>)
                     : '—'}
                 </td>
-                <td>
+                {showFallbackExpiration && <td>
                   {!completedImports.has(row.category) && row.cards.some((card) => !card.expiresOn) ? (
                     <label className="import-expiration">
                       <span>{t.missingExpirationCount(row.cards.filter((card) => !card.expiresOn).length)}</span>
@@ -54,7 +56,7 @@ export default function ImportQueue({ queue, t, language, renderIdentifier }) {
                         }} />
                     </label>
                   ) : '—'}
-                </td>
+                </td>}
                 <td>
                   <div className={`import-progress ${importStatuses.get(row.category)?.state || ''}`} role="status">
                     {importStatuses.get(row.category)?.state === 'uploading' && <span className="import-spinner" aria-hidden="true" />}
@@ -99,7 +101,7 @@ export default function ImportQueue({ queue, t, language, renderIdentifier }) {
               </tr>
             ))}
             {!importOrders.length && !completedImports.size && (
-              <tr><td colSpan="9" className="empty-cell">{t.noImportFiles}</td></tr>
+              <tr><td colSpan={8 + Number(showFallbackExpiration)} className="empty-cell">{t.noImportFiles}</td></tr>
             )}
           </tbody>
         </table>

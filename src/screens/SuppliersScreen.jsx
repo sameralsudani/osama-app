@@ -1,5 +1,6 @@
 import { FiSearch } from 'react-icons/fi';
 import ListPagination from '../components/ListPagination.jsx';
+import SearchableSelect from '../components/SearchableSelect.jsx';
 import { PageIntro } from '../components/PageHeadings.jsx';
 
 export default function SuppliersScreen({ t, direction, matchingSuppliers, filters, pagination, loadingSuppliers, savingSupplier, preparingPrint, openSupplierForm, onViewOrders, onToggleSupplier }) {
@@ -14,9 +15,9 @@ export default function SuppliersScreen({ t, direction, matchingSuppliers, filte
       <section className="panel">
         <div className="filter-row">
           <label className="search-field inventory-search"><FiSearch /><input placeholder={t.supplierSearch} value={supplierSearch} onChange={(event) => { setSupplierSearch(event.target.value); setSupplierOffset(0); }} /></label>
-          <select aria-label={t.status} value={supplierStatus} onChange={(event) => { setSupplierStatus(event.target.value); setSupplierOffset(0); }}>
+          <SearchableSelect t={t} aria-label={t.status} value={supplierStatus} onChange={(event) => { setSupplierStatus(event.target.value); setSupplierOffset(0); }}>
             <option value="">{t.allStatuses}</option><option value="active">{t.supplierActive}</option><option value="inactive">{t.supplierInactive}</option>
-          </select>
+          </SearchableSelect>
           <button className="button button-primary" disabled={savingSupplier} onClick={() => openSupplierForm()}>{t.addSupplier}</button>
         </div>
         {loadingSuppliers && <div className="loading-bar" aria-label={t.loading} />}

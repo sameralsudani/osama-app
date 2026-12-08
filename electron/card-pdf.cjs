@@ -1,6 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const categoryTags = require('./assets/category-tags.json');
+const defaultCategoryTags = require('./assets/category-tags.json');
 
 const logo = fs.readFileSync(path.join(__dirname, 'assets', 'asiacell-logo.png')).toString('base64');
 
@@ -13,7 +13,7 @@ const escapeHtml = (value) =>
     "'": '&#39;',
   })[character]);
 
-function buildCardPdfHtml({ sale, cards, generatedAt = new Date() }) {
+function buildCardPdfHtml({ sale, cards, generatedAt = new Date(), categoryTags = defaultCategoryTags }) {
   if (!(generatedAt instanceof Date) || !Number.isFinite(generatedAt.getTime())) {
     throw new Error('Invalid receipt generation time.');
   }

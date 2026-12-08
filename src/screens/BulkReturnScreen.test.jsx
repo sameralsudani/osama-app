@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import BulkReturnScreen from './BulkReturnScreen.jsx';
-import { cards, dashboard, renderIdentifier, t } from './test-helpers.jsx';
+import { cards, chooseOption, dashboard, renderIdentifier, t } from './test-helpers.jsx';
 
 function props() {
   return {
@@ -42,7 +42,7 @@ describe('BulkReturnScreen', () => {
   it('clears stale preview and filters when changing method', () => {
     const p = props();
     render(<BulkReturnScreen {...p} />);
-    fireEvent.change(screen.getByLabelText(t.returnMethod), { target: { value: 'range' } });
+    chooseOption(screen.getByLabelText(t.returnMethod), t.returnByRange);
     expect(p.actions.setReturnMethod).toHaveBeenCalledWith('range');
     expect(p.actions.setReturnSingleIdentifier).toHaveBeenCalledWith('');
     expect(p.actions.setRangeMatches).toHaveBeenCalledWith(null);
@@ -77,7 +77,7 @@ describe('BulkReturnScreen', () => {
     Object.assign(p.state, { returnMethod: 'range', rangeReturnMode: true, returnRangeForm: { type: 'serial', from: '100', to: '' } });
     const { rerender } = render(<BulkReturnScreen {...p} />);
     expect(screen.getByRole('button', { name: t.previewRange }).disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText(t.rangeIdentifier), { target: { value: 'cardId' } });
+    chooseOption(screen.getByLabelText(t.rangeIdentifier), t.cardId);
     expect(p.actions.updateReturnRangeForm).toHaveBeenCalledWith({ type: 'cardId', from: '', to: '' });
     p.state.returnRangeForm.to = '200';
     rerender(<BulkReturnScreen {...p} savingBulkReturn />);
