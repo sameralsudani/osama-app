@@ -17,6 +17,7 @@ import {
   FiX,
 } from 'react-icons/fi';
 import * as XLSX from 'xlsx';
+import masalLogo from './assets/masal-logo.png';
 import { getNextLanguage, localizeError, messages } from './i18n.js';
 import { withMissingExpirationDate } from './import-queue.js';
 import { cardExportRows, filePart, formatCardTxt, getCategoryLabel, hasSingleCardCategory, parseUploadedSheet, parseUploadedTextFile, pdfFileName, setCategoryRegistry, today, txtFileName } from './utils.js';
@@ -1073,6 +1074,7 @@ function App() {
 
       <section className="main-area">
         <header className="topbar">
+          <img className="topbar-logo" src={masalLogo} alt="Masal" />
           <div className="topbar-actions">
             <label className="search-field global-search"><FiSearch /><input value={cardQuery} disabled={savingBulkReturn || (isBulkReturn && rangeReturnMode)} onChange={(event) => {
               if (isBulkReturn) setReturnFilters({ ...returnFilters, query: event.target.value, offset: 0 });
@@ -1146,7 +1148,10 @@ function App() {
             onOpenSale={(id) => { setActivePage('sales'); openSaleDetails(id); }} />}
         </div>
         <footer className="app-footer">
-          <span dir="ltr">&copy; {new Date().getFullYear()} Samer Alsudani</span>
+          <span className="footer-attribution" dir="ltr">
+            <img src={masalLogo} alt="" />
+            <span>&copy; {new Date().getFullYear()} Masal - Samer Alsudani</span>
+          </span>
           <span>{t.allRightsReserved}</span>
           <span>{t.appVersion}: {versionError ? t.versionUnavailable : appVersion ? <bdi>{appVersion}</bdi> : '…'}</span>
         </footer>
