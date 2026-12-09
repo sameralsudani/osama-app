@@ -2,14 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import ListPagination from '../components/ListPagination.jsx';
 import { PageIntro, SectionHeading } from '../components/PageHeadings.jsx';
 
-function SalesHistoryTable({ t, sales, onOpenSale, scrollRef, scrollClass = '' }) {
+function SalesHistoryTable({ t, sales, onOpenSale, offset = 0, scrollRef, scrollClass = '' }) {
   return (
     <div className={`table-scroll ${scrollClass}`} ref={scrollRef}>
       <table className="data-table compact">
-        <thead><tr><th>{t.saleFilePrintId}</th><th>{t.company}</th><th>{t.saleSource}</th><th>{t.date}</th><th>{t.cardCount}</th><th>{t.action}</th></tr></thead>
+        <thead><tr><th scope="col" aria-label={t.rowNumber}>#</th><th>{t.saleFilePrintId}</th><th>{t.company}</th><th>{t.saleSource}</th><th>{t.date}</th><th>{t.cardCount}</th><th>{t.action}</th></tr></thead>
         <tbody>
-          {sales.map((sale) => <tr key={sale.id}><td className="code-cell">{sale.fileNumber}</td><td>{sale.company}</td><td>{sale.source || '—'}</td><td>{sale.saleDate}</td><td>{sale.count}</td><td><button className="text-button" onClick={() => onOpenSale(sale.id)}>{t.openFile}</button></td></tr>)}
-          {!sales.length && <tr><td colSpan="6" className="empty-cell">{t.noDataToDisplay}</td></tr>}
+          {sales.map((sale, index) => <tr key={sale.id}><td>{offset + index + 1}</td><td className="code-cell">{sale.fileNumber}</td><td>{sale.company}</td><td>{sale.source || '—'}</td><td>{sale.saleDate}</td><td>{sale.count}</td><td><button className="text-button" onClick={() => onOpenSale(sale.id)}>{t.openFile}</button></td></tr>)}
+          {!sales.length && <tr><td colSpan="7" className="empty-cell">{t.noDataToDisplay}</td></tr>}
         </tbody>
       </table>
     </div>
@@ -55,10 +55,10 @@ export default function ReportsScreen({ t, direction, sales, fromDate, toDate, o
         <SectionHeading title={t.salesByCompany} subtitle={t.salesByCompanySubtitle} />
         <div className="table-scroll">
           <table className="data-table">
-            <thead><tr><th>{t.company}</th><th>{t.saleFileCountColumn}</th><th>{t.soldCardsColumn}</th></tr></thead>
+            <thead><tr><th scope="col" aria-label={t.rowNumber}>#</th><th>{t.company}</th><th>{t.saleFileCountColumn}</th><th>{t.soldCardsColumn}</th></tr></thead>
             <tbody>
-              {reportByCompany.map((row) => <tr key={row.company}><td className="strong">{row.company}</td><td>{row.transactions}</td><td>{row.cards}</td></tr>)}
-              {!reportByCompany.length && <tr><td colSpan="3" className="empty-cell">{t.noSalesInPeriod}</td></tr>}
+              {reportByCompany.map((row, index) => <tr key={row.company}><td>{index + 1}</td><td className="strong">{row.company}</td><td>{row.transactions}</td><td>{row.cards}</td></tr>)}
+              {!reportByCompany.length && <tr><td colSpan="4" className="empty-cell">{t.noSalesInPeriod}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -66,7 +66,7 @@ export default function ReportsScreen({ t, direction, sales, fromDate, toDate, o
       <section className="panel report-history">
         <SectionHeading title={t.salesHistory} subtitle={t.selectFileToRetrieve} />
         <div className="screen-only">
-          <SalesHistoryTable t={t} sales={sales.slice(pageOffset, pageOffset + pageSize)} onOpenSale={onOpenSale} scrollRef={historyScroll} scrollClass="report-history-scroll" />
+          <SalesHistoryTable t={t} sales={sales.slice(pageOffset, pageOffset + pageSize)} offset={pageOffset} onOpenSale={onOpenSale} scrollRef={historyScroll} scrollClass="report-history-scroll" />
           <ListPagination total={sales.length} offset={pageOffset} size={pageSize} setPageOffset={setOffset} setSize={setPageSize}
             label={t.salesPagination} sizeLabel={t.salesPerPage} t={t} direction={direction} />
         </div>

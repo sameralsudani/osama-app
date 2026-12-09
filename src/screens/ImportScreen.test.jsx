@@ -1,9 +1,10 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../App.jsx';
+import ImportDialogs from '../components/ImportDialogs.jsx';
 import { messages } from '../i18n.js';
 import ImportScreen from './ImportScreen.jsx';
-import { categories, chooseOption, dashboard, renderIdentifier, t } from './test-helpers.jsx';
+import { cards, categories, chooseOption, dashboard, renderIdentifier, t } from './test-helpers.jsx';
 
 const row = { category: 'EV1', files: ['cards.txt'], batchNumber: 'B1', cards: [{ expiresOn: '' }], expirationDates: [] };
 function props() {
@@ -138,5 +139,22 @@ describe('ImportScreen', () => {
     expect(screen.getByLabelText(t.excelFiles).disabled).toBe(true);
     expect(screen.getByLabelText(t.textFiles).disabled).toBe(true);
     expect(screen.getByRole('button', { name: t.importing }).disabled).toBe(true);
+  });
+
+  it('numbers duplicate review rows across pages', () => {
+    const p = props();
+    p.queue.duplicateReview = { category: 'EV1', cards };
+    p.queue.matchingDuplicates = Array.from({ length: 51 }, (_, index) => ({
+      ...cards[0], cardId: `ID-${index + 1}`,
+    }));
+    p.queue.duplicateOffset = 0;
+    const { rerender } = render(<ImportDialogs queue={p.queue} t={t} renderIdentifier={renderIdentifier} />);
+    expect(within(screen.getByText('ID-1').closest('tr')).getAllByRole('cell')[0].textContent).toBe('1');
+    p.queue.duplicateOffset = 50;
+    rerender(<ImportDialogs queue={p.queue} t={t} renderIdentifier={renderIdentifier} />);
+    expect(within(screen.getByText('ID-51').closest('tr')).getAllByRole('cell')[0].textContent).toBe('51');
+    p.queue.matchingDuplicates = [];
+    rerender(<ImportDialogs queue={p.queue} t={t} renderIdentifier={renderIdentifier} />);
+    expect(screen.getByText(t.noMatchingCards).getAttribute('colspan')).toBe('8');
   });
 });

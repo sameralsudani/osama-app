@@ -1,4 +1,4 @@
-import { FiArchive, FiBarChart2, FiCheck, FiFileText, FiShoppingBag, FiTrash2 } from 'react-icons/fi';
+import { FiArchive, FiBarChart2, FiCheck, FiFileText, FiShoppingBag } from 'react-icons/fi';
 import { getCategoryLabel } from '../utils.js';
 import { SectionHeading } from '../components/PageHeadings.jsx';
 
@@ -6,7 +6,8 @@ function StatCard({ label, value, icon, tone }) {
   return <article className="stat-card"><span className={`stat-icon ${tone}`}>{icon}</span><div><span className="stat-label">{label}</span><strong>{Number(value).toLocaleString('en-US')}</strong></div><span className="stat-decoration" /></article>;
 }
 
-export default function DashboardScreen({ t, dashboard, sales, onOpenSale, onReset, resetting, resetDisabled }) {
+export default function DashboardScreen({ t, dashboard, sales, onOpenSale }) {
+  const availableCategories = dashboard.categories.filter((row) => row.available > 0);
   return (
     <>
       <section className="welcome-panel">
@@ -27,15 +28,16 @@ export default function DashboardScreen({ t, dashboard, sales, onOpenSale, onRes
           <SectionHeading title={t.inventorySummary} subtitle={t.categoryDistribution} />
           <div className="table-scroll">
             <table className="data-table compact">
-              <thead><tr><th>{t.category}</th><th>{t.available}</th><th>{t.sold}</th><th>{t.total}</th></tr></thead>
+              <thead><tr><th scope="col" aria-label={t.rowNumber}>#</th><th>{t.category}</th><th>{t.available}</th><th>{t.sold}</th><th>{t.total}</th></tr></thead>
               <tbody>
-                {dashboard.categories.map((row) => (
+                {availableCategories.map((row, index) => (
                   <tr key={row.category}>
+                    <td>{index + 1}</td>
                     <td><span className="category-chip">{getCategoryLabel(row.category)}</span></td>
                     <td>{row.available}</td><td>{row.sold}</td><td className="strong">{row.available + row.sold}</td>
                   </tr>
                 ))}
-                {!dashboard.categories.length && <tr><td colSpan="4" className="empty-cell">{t.importToSee}</td></tr>}
+                {!availableCategories.length && <tr><td colSpan="5" className="empty-cell">{dashboard.categories.length ? t.noAvailableCategories : t.importToSee}</td></tr>}
               </tbody>
             </table>
           </div>
@@ -53,12 +55,6 @@ export default function DashboardScreen({ t, dashboard, sales, onOpenSale, onRes
             {!sales.length && <p className="empty-message">{t.noSalesYet}</p>}
           </div>
         </div>
-      </section>
-      <section className="panel">
-        <SectionHeading title={t.resetDatabase} subtitle={t.resetDescription} />
-        <button className="button button-danger" disabled={resetDisabled} onClick={onReset}>
-          <FiTrash2 />{resetting ? t.resetting : t.resetDatabase}
-        </button>
       </section>
     </>
   );

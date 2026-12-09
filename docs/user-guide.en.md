@@ -4,6 +4,8 @@ This guide covers launching the app and working with inventory, sales, exports, 
 
 Dropdowns are searchable: click a field and type part of a name or value, then select a matching option with the mouse or arrow keys and Enter. Press Escape to cancel an unfinished search. Typed text is not a selection; choose an option before submitting a form.
 
+Tables show a row number starting at 1. Numbering follows the current filtered list and continues across pages; it is not a permanent record ID.
+
 ## 1. Launch the app
 
 ### From the project
@@ -34,7 +36,7 @@ Build outputs are written to `release`.
 
 ## 2. Home dashboard
 
-The dashboard shows total, available, and sold cards; sales for today; inventory totals by category; and recent sale files. The installed app version appears in the footer. Use the language button at the top of the window to switch between Arabic and English. Use the sidebar to move between Inventory, Import, Sales, and Reports.
+The dashboard shows total, available, and sold cards; sales for today; inventory totals by category; and recent sale files. The inventory summary lists only categories with available cards; the overall totals still include every category. The installed app version appears in the footer. Use the language button at the top of the window to switch between Arabic and English. Use the sidebar to move between Inventory, Import, Sales, and Reports.
 
 ## 3. Import cards
 
@@ -126,7 +128,7 @@ Open **Bulk Sale**. Choose a category, enter the quantity (for example, 100), se
 
 The app selects exactly that many of the oldest available cards (import time, then Card ID), records one sale with its chosen export format, and opens the file save dialog. TXT contains **serial number, PIN, expiration date** in that order, comma-separated and without a header. If stock has changed and there are not enough available cards, nothing is sold. Canceling or failing to save the file leaves the sale recorded; retrieve it from **Sales & Printing** to export again without creating another sale. The sales table shows the original TXT/PDF format; direct-print sales and older sales without a recorded format show a dash. To print, open the saved PDF or retrieve the sale and choose **Print cards**.
 
-For several separate TXT sales, choose **Multiple TXT files**, select one buyer, and add a row for each category and quantity. All rows share the buyer, sale supplier, and sale date. Use a row's **Export sale** button to record and save only that sale as a regular TXT. **Export all TXT files** lets you choose between saving regular TXT files to a selected folder and creating one password-protected ZIP containing the separate TXT files. Canceling the export choice or folder picker records nothing. If stock is insufficient for any row, including the combined quantity of repeated categories, none of the batch is recorded.
+For several separate TXT sales, choose **Multiple TXT files**, select one buyer, then select the categories and enter a quantity for each. All categories are shown, including those with no available cards, which cannot be selected. Each selected category records one sale; all share the buyer, sale supplier, and sale date. Use a row's **Export sale** button to record and save only that sale as a regular TXT. **Export all TXT files** exports only selected categories and lets you choose between saving regular TXT files to a selected folder and creating one PIN-protected ZIP containing separate TXT files. Canceling the export choice or folder picker records nothing. If stock is insufficient for any selected category, none of the batch is recorded.
 
 The ZIP uses AES-256 encryption, but the six-digit numeric PIN is weak and can be guessed offline. Do not use this option for highly sensitive files. The app does not save the PIN, so share it with the recipient through a different channel. The recipient needs 7-Zip or WinZip to open the archive; Windows File Explorer does not support this AES-encrypted format. The TXT filenames inside the ZIP remain visible. Batch filenames use the same company, category, quantity, and local export timestamp format as individual TXT exports; duplicate names get a numbered suffix. If the archive cannot be created after sales are recorded, re-export the affected sales from **Sales & Printing**, rather than recording them again. A row exported individually follows the single-sale rule: canceling or failing to save does not undo its sale.
 
@@ -155,7 +157,7 @@ Review the total and paginated preview, then choose **Return all matching cards*
 1. Open **Sales & Printing**.
    The sales list shows the categories of the cards still linked to each sale; older mixed-category sales can show multiple categories.
 2. Search by company, sale supplier, or file number; optionally set a start and end date.
-3. Select **View details** on a sale row to display its cards in a popup. Close the popup to return to the sales list.
+3. Select **View details** on a sale row to display its cards in a popup. The Company column shows the buyer for that sale; Supplier remains the source of each card. Close the popup to return to the sales list.
 4. Choose TXT, CSV, Excel, or PDF. A system dialog lets you choose where to save the export.
 
 The sales list and retrieved cards have independent page controls. The table headings and page controls stay visible while scrolling either list. Printing or exporting includes all cards in the selected category, not just the current page. Print List also includes all matching sales.
@@ -178,15 +180,15 @@ Data is stored in `cards.sqlite` under the application’s user-data directory:
 - Windows: `%APPDATA%\Card Inventory`
 - Linux: `~/.config/Card Inventory`
 
-Choose **Back up database** at the top of the app, then select a destination folder. The app creates a uniquely named `.sqlite` snapshot of the current database, including cards, suppliers, buyer companies, orders, and sale history, while the app is open. Cancelling the folder picker creates no backup. The app reports the saved location or an error; repeat the action whenever you want a manual backup.
+Open **Data management** at the bottom of the sidebar and choose **Back up database**, then select a destination folder. The app creates a uniquely named `.sqlite` snapshot of the current database, including cards, suppliers, buyer companies, orders, and sale history, while the app is open. Cancelling the folder picker creates no backup. The app reports the saved location or an error; repeat the action whenever you want a manual backup.
 
 The daily backup reminder appears in the app. Choose **Choose folder** in the reminder to enable automatic backups and create the first one immediately. The app saves verified snapshots in a `CardFlow-automatic-backups` subfolder and shows the latest location or an error. It attempts another backup 24 hours after the last one while running, or when it next opens if one was missed. Failed attempts are retried while the app is open. The app keeps the seven most recent tracked automatic backups; manual backups are never deleted. If an older tracked file was changed, replaced, or its drive is unavailable, the app reports the problem instead of deleting it. Use **Change folder** to choose another destination.
 
 Choose a secure folder on a separate drive or a trusted cloud-synced location: a backup on the same computer may be lost with it. The backup contains card PINs and other sensitive data, so restrict access and protect it appropriately.
 
-To restore in the installed app, choose **Restore backup**, select a `.sqlite` backup, and confirm the warning. Restore replaces the current data and clears unuploaded files when the app restarts. The app validates the backup and saves a safety copy of the current data in `restore-safety-backups` within the app-data directory; its location is shown after restoration. Keep this copy secure: it is on the same computer and does not protect against device failure. Compatible older backups without buyer companies, category settings, or order timestamps are migrated during restore; incompatible or corrupt files are rejected. Cancelling leaves the current data unchanged.
+To restore in the installed app, open **Data management**, choose **Restore backup**, select a `.sqlite` backup, and confirm the warning. Restore replaces the current data and clears unuploaded files when the app restarts. The app validates the backup and saves a safety copy of the current data in `restore-safety-backups` within the app-data directory; its location is shown after restoration. Keep this copy secure: it is on the same computer and does not protect against device failure. Compatible older backups without buyer companies, category settings, or order timestamps are migrated during restore; incompatible or corrupt files are rejected. Cancelling leaves the current data unchanged.
 
-On the Home page, **Reset all data** deletes all cards, sales, orders, suppliers, buyer companies, and category customizations after confirmation. The app first creates and verifies a safety backup in `reset-safety-backups` in the app-data directory; if backup or verification fails, nothing is deleted. The app shows the backup location and reloads, clearing unuploaded files. Existing backup files and automatic-backup settings are kept, and new identifiers continue from their previous sequences. The safety backup contains full PINs and stays on the same computer; protect it and copy it elsewhere if needed. Use **Restore backup** to recover it.
+In **Data management**, **Reset all data** deletes all cards, sales, orders, suppliers, buyer companies, and category customizations after confirmation. The app first creates and verifies a safety backup in `reset-safety-backups` in the app-data directory; if backup or verification fails, nothing is deleted. The app shows the backup location and reloads, clearing unuploaded files. Existing backup files and automatic-backup settings are kept, and new identifiers continue from their previous sequences. The safety backup contains full PINs and stays on the same computer; protect it and copy it elsewhere if needed. Use **Restore backup** to recover it.
 
 ## 9. Current search limitations
 

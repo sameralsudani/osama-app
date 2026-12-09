@@ -9,8 +9,8 @@ describe('ReportsScreen', () => {
     render(<ReportsScreen t={t} sales={[...sales, { ...sales[0], id: 3, fileNumber: 'PRINT-3', count: 4 }]} fromDate="" toDate="" onOpenSale={onOpenSale} />);
     const tables = screen.getAllByRole('table');
     const rows = within(tables[0]).getAllByRole('row');
-    expect(within(rows[1]).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['Buyer A', '2', '6']);
-    expect(within(rows[2]).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['Buyer B', '1', '3']);
+    expect(within(rows[1]).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['1', 'Buyer A', '2', '6']);
+    expect(within(rows[2]).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['2', 'Buyer B', '1', '3']);
     fireEvent.click(within(tables[1]).getAllByRole('button', { name: t.openFile })[1]);
     expect(onOpenSale).toHaveBeenCalledWith(2);
   });
@@ -42,11 +42,13 @@ describe('ReportsScreen', () => {
     fireEvent.click(within(pagination).getByRole('button', { name: t.nextPage }));
     expect(scroll.scrollTop).toBe(0);
     expect(within(scroll).getByText('FILE-26')).toBeTruthy();
+    expect(within(within(scroll).getByText('FILE-26').closest('tr')).getAllByRole('cell')[0].textContent).toBe('26');
     fireEvent.click(within(scroll).getAllByRole('button', { name: t.openFile })[0]);
     expect(onOpenSale).toHaveBeenCalledWith(26);
     rerender(<ReportsScreen {...props} fromDate="2026-01-01" />);
     expect(within(scroll).getByText('FILE-1')).toBeTruthy();
     rerender(<ReportsScreen {...props} preparingPrint />);
     expect(within(container.querySelector('.report-history .print-only')).getByText('FILE-31')).toBeTruthy();
+    expect(within(within(container.querySelector('.report-history .print-only')).getByText('FILE-1').closest('tr')).getAllByRole('cell')[0].textContent).toBe('1');
   });
 });

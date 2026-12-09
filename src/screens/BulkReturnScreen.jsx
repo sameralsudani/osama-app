@@ -107,7 +107,7 @@ export default function BulkReturnScreen({ t, dashboard, cards, loading, savingB
           <>
             {pagination}
             <div className="inventory-card-area" ref={cardArea}>
-              <CardTable rows={cards.filter((card) => card.status === 'sold')} selectable={!rangeReturnMode} returnMode selection={returnIds} setSelection={setReturnIds} loading={loading} savingBulkReturn={savingBulkReturn} renderIdentifier={renderIdentifier} t={t} />
+              <CardTable rows={cards.filter((card) => card.status === 'sold')} offset={returnFilters.offset} selectable={!rangeReturnMode} returnMode selection={returnIds} setSelection={setReturnIds} loading={loading} savingBulkReturn={savingBulkReturn} renderIdentifier={renderIdentifier} t={t} />
             </div>
             {pagination}
           </>

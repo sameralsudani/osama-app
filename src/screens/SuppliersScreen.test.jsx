@@ -50,7 +50,11 @@ describe('SuppliersScreen', () => {
     expect(screen.queryByText('Supplier 26')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: t.nextPage }));
     expect(p.pagination.setSupplierOffset).toHaveBeenCalledWith(25);
+    p.pagination.supplierPageOffset = 25;
+    rerender(<SuppliersScreen {...p} />);
+    expect(within(screen.getByText('Supplier 26').closest('tr')).getAllByRole('cell')[0].textContent).toBe('26');
     rerender(<SuppliersScreen {...p} preparingPrint />);
-    expect(screen.getByText('Supplier 26')).toBeTruthy();
+    expect(within(screen.getByText('Supplier 1').closest('tr')).getAllByRole('cell')[0].textContent).toBe('1');
+    expect(within(screen.getByText('Supplier 26').closest('tr')).getAllByRole('cell')[0].textContent).toBe('26');
   });
 });

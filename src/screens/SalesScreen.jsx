@@ -6,14 +6,15 @@ import SearchableSelect from '../components/SearchableSelect.jsx';
 import { PageIntro } from '../components/PageHeadings.jsx';
 import { getCategoryLabel } from '../utils.js';
 
-function SalesTable({ rows, t, selectedSale, openSaleDetails, scrollClass = '', scrollRef }) {
+function SalesTable({ rows, t, selectedSale, openSaleDetails, offset = 0, scrollClass = '', scrollRef }) {
   return (
     <div className={`table-scroll ${scrollClass}`} ref={scrollRef}>
       <table className="data-table">
-        <thead><tr><th>{t.saleFilePrintId}</th><th>{t.company}</th><th>{t.saleSource}</th><th>{t.category}</th><th>{t.date}</th><th>{t.cardCount}</th><th>{t.saleExportFormat}</th><th>{t.action}</th></tr></thead>
+        <thead><tr><th scope="col" aria-label={t.rowNumber}>#</th><th>{t.saleFilePrintId}</th><th>{t.company}</th><th>{t.saleSource}</th><th>{t.category}</th><th>{t.date}</th><th>{t.cardCount}</th><th>{t.saleExportFormat}</th><th>{t.action}</th></tr></thead>
         <tbody>
-          {rows.map((sale) => (
+          {rows.map((sale, index) => (
             <tr key={sale.id} className={selectedSale === sale.id ? 'selected-row' : ''}>
+              <td>{offset + index + 1}</td>
               <td className="code-cell">{sale.fileNumber}</td><td className="strong">{sale.company}</td><td>{sale.source || '—'}</td>
               <td>{Array.isArray(sale.categories) ? sale.categories.map(getCategoryLabel).join(', ') || '—' : t.salesCategoryRestart}</td>
               <td>{sale.saleDate}</td><td>{sale.count}</td>
@@ -21,7 +22,7 @@ function SalesTable({ rows, t, selectedSale, openSaleDetails, scrollClass = '', 
               <td><button className="button button-small button-outline" onClick={(event) => openSaleDetails(sale.id, event.currentTarget)}>{t.viewDetails}</button></td>
             </tr>
           ))}
-          {!rows.length && <tr><td colSpan="8" className="empty-cell">{t.noSalesInRange}</td></tr>}
+          {!rows.length && <tr><td colSpan="9" className="empty-cell">{t.noSalesInRange}</td></tr>}
         </tbody>
       </table>
     </div>
@@ -82,7 +83,7 @@ export default function SalesScreen({ t, direction, sales, filters, pagination, 
           <label className="date-filter">{t.to}<input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} /></label>
         </div>
         <div className="screen-only sales-list">
-          <SalesTable rows={sales.slice(salesPageOffset, salesPageOffset + salesPageSize)} t={t} selectedSale={selectedSale} openSaleDetails={showDetails} scrollClass="sales-table-scroll" scrollRef={salesTableScroll} />
+          <SalesTable rows={sales.slice(salesPageOffset, salesPageOffset + salesPageSize)} offset={salesPageOffset} t={t} selectedSale={selectedSale} openSaleDetails={showDetails} scrollClass="sales-table-scroll" scrollRef={salesTableScroll} />
           <ListPagination total={sales.length} offset={salesPageOffset} size={salesPageSize} setPageOffset={setSalesOffset} setSize={setSalesPageSize} label={t.salesPagination} sizeLabel={t.salesPerPage} t={t} direction={direction} />
         </div>
         {preparingPrint && <div className="print-only"><SalesTable rows={sales} t={t} selectedSale={selectedSale} openSaleDetails={showDetails} /></div>}
@@ -115,10 +116,10 @@ export default function SalesScreen({ t, direction, sales, filters, pagination, 
             <button className="button button-outline" disabled={!visibleSaleCards.length} onClick={() => window.print()}><FiPrinter /> {t.printList}</button>
           </div>
           <div className="screen-only sale-detail-list" ref={saleCardsList}>
-            <CardTable rows={visibleSaleCards.slice(saleCardsPageOffset, saleCardsPageOffset + saleCardsPageSize)} renderIdentifier={renderIdentifier} t={t} />
+            <CardTable rows={visibleSaleCards.slice(saleCardsPageOffset, saleCardsPageOffset + saleCardsPageSize)} offset={saleCardsPageOffset} sale={selectedSaleRecord} renderIdentifier={renderIdentifier} t={t} />
             <ListPagination total={visibleSaleCards.length} offset={saleCardsPageOffset} size={saleCardsPageSize} setPageOffset={setSaleCardsOffset} setSize={setSaleCardsPageSize} label={t.saleCardsPagination} sizeLabel={t.rowsPerPage} t={t} direction={direction} />
           </div>
-          {preparingPrint && <div className="print-only"><CardTable rows={visibleSaleCards} renderIdentifier={renderIdentifier} t={t} /></div>}
+          {preparingPrint && <div className="print-only"><CardTable rows={visibleSaleCards} sale={selectedSaleRecord} renderIdentifier={renderIdentifier} t={t} /></div>}
         </section>
         </div>
       )}

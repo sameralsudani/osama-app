@@ -6,7 +6,7 @@ import CompanySelect from '../components/CompanySelect.jsx';
 import SearchableSelect from '../components/SearchableSelect.jsx';
 import MultiBulkSale from '../components/MultiBulkSale.jsx';
 
-export default function BulkSaleScreen({ t, direction, dashboard, companies, form, setForm, onSubmit, saving, loading, onManageCompanies, rows, setRows, addRow, onExportRow, onExportAll }) {
+export default function BulkSaleScreen({ t, direction, dashboard, categories, companies, form, setForm, onSubmit, saving, loading, onManageCompanies, rows, setRows, onExportRow, onExportAll }) {
   const [multiple, setMultiple] = useState(false);
   const available = dashboard.categories.find((item) => item.category === form.category)?.available || 0;
   const quantity = Number(form.quantity);
@@ -17,8 +17,8 @@ export default function BulkSaleScreen({ t, direction, dashboard, companies, for
         <button type="button" className={`button ${multiple ? 'button-outline' : 'button-primary'}`} disabled={saving} aria-pressed={!multiple} onClick={() => setMultiple(false)}>{t.bulkSingleMode}</button>
         <button type="button" className={`button ${multiple ? 'button-primary' : 'button-outline'}`} disabled={saving} aria-pressed={multiple} onClick={() => setMultiple(true)}>{t.bulkMultiMode}</button>
       </div>
-      {multiple ? <MultiBulkSale t={t} direction={direction} dashboard={dashboard} companies={companies} form={form} setForm={setForm} rows={rows}
-        setRows={setRows} addRow={addRow} onExportRow={onExportRow} onExportAll={onExportAll}
+      {multiple ? <MultiBulkSale t={t} direction={direction} dashboard={dashboard} categories={categories} companies={companies} form={form} setForm={setForm} rows={rows}
+        setRows={setRows} onExportRow={onExportRow} onExportAll={onExportAll}
         onManageCompanies={onManageCompanies} saving={saving} loading={loading} /> : (
       <form className="panel" onSubmit={onSubmit}>
         <fieldset className="form-grid bulk-sale-fields" disabled={saving}>

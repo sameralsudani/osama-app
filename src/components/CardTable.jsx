@@ -1,6 +1,6 @@
 import { getCategoryLabel, maskPin } from '../utils.js';
 
-export default function CardTable({ rows, selectable = false, returnMode = false, selection = [], setSelection, loading, savingBulkReturn, onReturn, renderIdentifier, t }) {
+export default function CardTable({ rows, offset = 0, sale, selectable = false, returnMode = false, selection = [], setSelection, loading, savingBulkReturn, onReturn, renderIdentifier, t }) {
   const selectableStatus = returnMode ? 'sold' : 'available';
   const visibleIds = rows.filter((card) => card.status === selectableStatus).map((card) => card.id);
   const showActions = selectable && !returnMode;
@@ -16,6 +16,7 @@ export default function CardTable({ rows, selectable = false, returnMode = false
       <table className="data-table">
         <thead>
           <tr>
+            <th scope="col" aria-label={t.rowNumber}>#</th>
             {selectable && (
               <th className="checkbox-column">
                 <input
@@ -28,13 +29,14 @@ export default function CardTable({ rows, selectable = false, returnMode = false
               </th>
             )}
             <th>{t.cardId}</th><th>{t.serialNumber}</th><th>{t.pin}</th>
-            <th>{t.category}</th><th>{t.batch}</th><th>{t.supplierCompany}</th><th>{t.status}</th><th>{t.printId}</th>
+            <th>{t.category}</th><th>{t.batch}</th><th>{t.supplierCompany}</th>{sale && <th>{t.company}</th>}<th>{t.status}</th><th>{t.printId}</th>
             {showActions && <th>{t.action}</th>}
           </tr>
         </thead>
         <tbody>
-          {rows.map((card) => (
+          {rows.map((card, index) => (
             <tr key={card.id}>
+              <td>{offset + index + 1}</td>
               {selectable && (
                 <td className="checkbox-column">
                   <input
@@ -55,6 +57,7 @@ export default function CardTable({ rows, selectable = false, returnMode = false
               <td><span className="category-chip">{getCategoryLabel(card.category)}</span></td>
               <td>{renderIdentifier(card.batch, t.batch)}</td>
               <td>{card.supplier || '—'}</td>
+              {sale && <td>{sale.company || '—'}</td>}
               <td><span className={`status-pill ${card.status}`}>{t[card.status]}</span></td>
               <td className="code-cell">{renderIdentifier(card.printId, t.printId)}</td>
               {showActions && <td>{card.status === 'sold' && (
@@ -63,7 +66,7 @@ export default function CardTable({ rows, selectable = false, returnMode = false
             </tr>
           ))}
           {!rows.length && (
-            <tr><td className="empty-cell" colSpan={8 + Number(selectable) + Number(showActions)}>{t.noMatchingCards}</td></tr>
+            <tr><td className="empty-cell" colSpan={9 + Number(Boolean(sale)) + Number(selectable) + Number(showActions)}>{t.noMatchingCards}</td></tr>
           )}
         </tbody>
       </table>

@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import OrderPreview from '../components/OrderPreview.jsx';
 import OrdersScreen from './OrdersScreen.jsx';
-import { chooseOption, renderIdentifier, t } from './test-helpers.jsx';
+import { cards, chooseOption, renderIdentifier, t } from './test-helpers.jsx';
 
 const orders = [
   { id: 1, orderNumber: 'ORD-1', company: 'Supplier A', category: 'EV1', quantity: 2, orderDate: '2025-01-01', batch: 'B1', status: 'pending' },
@@ -17,6 +18,7 @@ function props() {
 }
 
 describe('OrdersScreen', () => {
+  afterEach(() => vi.unstubAllGlobals());
   it('resets pagination when filters change', () => {
     const p = props();
     render(<OrdersScreen {...p} />);
@@ -68,5 +70,22 @@ describe('OrdersScreen', () => {
     p.filters.orderSearch = 'ORD';
     rerender(<OrdersScreen {...p} />);
     expect(scroll.scrollTop).toBe(0);
+  });
+
+  it('numbers order preview cards across pages and restarts after search', async () => {
+    const getOrderCards = vi.fn().mockResolvedValue({ cards: [cards[0]], total: 26 });
+    vi.stubGlobal('cardApp', { getOrderCards });
+    render(<OrderPreview order={orders[0]} language="en" t={t} direction="ltr" pageSize={25}
+      setPageSize={vi.fn()} onClose={vi.fn()} onCardDeleted={vi.fn()} renderIdentifier={renderIdentifier} />);
+    const first = await screen.findByText('CARD-1');
+    expect(within(first.closest('tr')).getAllByRole('cell')[0].textContent).toBe('1');
+    fireEvent.click(screen.getByRole('button', { name: t.nextPage }));
+    await screen.findByText('CARD-1');
+    expect(getOrderCards).toHaveBeenLastCalledWith(1, expect.objectContaining({ offset: 25 }));
+    expect(within(screen.getByText('CARD-1').closest('tr')).getAllByRole('cell')[0].textContent).toBe('26');
+    fireEvent.change(screen.getByLabelText(t.orderCardsSearch), { target: { value: 'CARD-1' } });
+    await screen.findByText('CARD-1');
+    expect(getOrderCards).toHaveBeenLastCalledWith(1, expect.objectContaining({ offset: 0, query: 'CARD-1' }));
+    expect(within(screen.getByText('CARD-1').closest('tr')).getAllByRole('cell')[0].textContent).toBe('1');
   });
 });

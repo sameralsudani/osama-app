@@ -47,6 +47,26 @@ describe('SalesScreen', () => {
     expect(p.details.setSelectedSale).toHaveBeenCalledWith(null);
   });
 
+  it('shows the selected sale buyer separately from the supplier on screen and in the printed list', () => {
+    const p = props();
+    p.details.visibleSaleCards = [{ ...cards[0], status: 'returned', company: 'Another buyer' }];
+    const { container, rerender } = render(<SalesScreen {...p} />);
+    const table = container.querySelector('.sale-detail-list table');
+    expect(within(table).getByRole('columnheader', { name: t.company })).toBeTruthy();
+    expect(within(table).getByRole('columnheader', { name: t.supplierCompany })).toBeTruthy();
+    const row = within(table).getByText('CARD-1').closest('tr');
+    expect(within(row).getByText('Buyer A')).toBeTruthy();
+    expect(within(row).getByText('Supplier A')).toBeTruthy();
+    expect(within(row).queryByText('Another buyer')).toBeNull();
+    p.details.selectedSaleRecord = sales[1];
+    rerender(<SalesScreen {...p} preparingPrint />);
+    expect(within(container.querySelector('.sale-detail-list table')).getByText('Buyer B')).toBeTruthy();
+    expect(within(container.querySelector('.sale-detail-panel .print-only table')).getByText('Buyer B')).toBeTruthy();
+    p.details.visibleSaleCards = [];
+    rerender(<SalesScreen {...p} />);
+    expect(within(container.querySelector('.sale-detail-list table')).getByText(t.noMatchingCards).getAttribute('colspan')).toBe('10');
+  });
+
   it('opens a modal, keeps keyboard focus inside, and returns focus on close', () => {
     const p = props();
     p.details.selectedSale = null;
@@ -138,9 +158,16 @@ describe('SalesScreen', () => {
     const { rerender } = render(<SalesScreen {...p} />);
     expect(screen.queryByText('FILE-26')).toBeNull();
     expect(screen.queryByText('ID-26')).toBeNull();
+    p.pagination.salesPageOffset = 25;
+    p.pagination.saleCardsPageOffset = 25;
+    rerender(<SalesScreen {...p} />);
+    expect(within(screen.getByText('FILE-26').closest('tr')).getAllByRole('cell')[0].textContent).toBe('26');
+    expect(within(screen.getByText('ID-26').closest('tr')).getAllByRole('cell')[0].textContent).toBe('26');
     rerender(<SalesScreen {...p} preparingPrint />);
-    expect(screen.getByText('FILE-26')).toBeTruthy();
-    expect(screen.getByText('ID-26')).toBeTruthy();
+    const printSale = document.querySelector('.sales-panel .print-only');
+    const printCards = document.querySelector('.sale-detail-panel .print-only');
+    expect(within(within(printSale).getByText('FILE-1').closest('tr')).getAllByRole('cell')[0].textContent).toBe('1');
+    expect(within(within(printCards).getByText('ID-1').closest('tr')).getAllByRole('cell')[0].textContent).toBe('1');
   });
 
   it('shows print errors inside the open sale details popup', async () => {

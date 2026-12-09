@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import InventoryScreen from './InventoryScreen.jsx';
 import { cards, chooseOption, dashboard, renderIdentifier, t } from './test-helpers.jsx';
@@ -34,6 +34,19 @@ describe('InventoryScreen', () => {
     expect(update([])).toEqual([1]);
     fireEvent.click(screen.getByRole('button', { name: t.returnToInventory }));
     expect(p.selection.setReturningCard).toHaveBeenCalledWith(cards[1]);
+  });
+
+  it('numbers cards before the selection column and continues across pages', () => {
+    const p = props();
+    const { rerender } = render(<InventoryScreen {...p} pageOffset={0} />);
+    expect(screen.getByRole('columnheader', { name: t.rowNumber })).toBeTruthy();
+    expect(screen.queryByRole('columnheader', { name: t.company })).toBeNull();
+    expect(within(screen.getByText('CARD-1').closest('tr')).getAllByRole('cell')[0].textContent).toBe('1');
+    expect(within(screen.getByText('CARD-2').closest('tr')).getAllByRole('cell')[0].textContent).toBe('2');
+    rerender(<InventoryScreen {...p} pageOffset={25} />);
+    expect(within(screen.getByText('CARD-1').closest('tr')).getAllByRole('cell')[0].textContent).toBe('26');
+    rerender(<InventoryScreen {...p} cards={[]} pageOffset={0} />);
+    expect(screen.getByText(t.noMatchingCards).getAttribute('colspan')).toBe('11');
   });
 
   it('exposes sale and export actions for selected cards', () => {

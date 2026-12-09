@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import BulkReturnScreen from './BulkReturnScreen.jsx';
 import { cards, chooseOption, dashboard, renderIdentifier, t } from './test-helpers.jsx';
@@ -37,6 +37,13 @@ describe('BulkReturnScreen', () => {
     expect(p.actions.setBulkReturnOpen).toHaveBeenCalledWith(true);
     fireEvent.click(screen.getByRole('button', { name: t.clearSelection }));
     expect(p.actions.setReturnIds).toHaveBeenCalledWith([]);
+  });
+
+  it('numbers return rows using the current page offset', () => {
+    const p = props();
+    p.state.returnFilters.offset = 25;
+    render(<BulkReturnScreen {...p} />);
+    expect(within(screen.getByText('CARD-2').closest('tr')).getAllByRole('cell')[0].textContent).toBe('26');
   });
 
   it('clears stale preview and filters when changing method', () => {

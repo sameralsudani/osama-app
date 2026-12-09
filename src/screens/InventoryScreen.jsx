@@ -46,7 +46,7 @@ export default function InventoryScreen({ t, dashboard, cards, totalCards, filte
         )}
         {pagination}
         <div className="inventory-card-area" ref={cardArea}>
-          <CardTable rows={cards} selectable selection={selectedIds} setSelection={setSelectedIds} onReturn={setReturningCard} renderIdentifier={renderIdentifier} t={t} />
+          <CardTable rows={cards} offset={pageOffset} selectable selection={selectedIds} setSelection={setSelectedIds} onReturn={setReturningCard} renderIdentifier={renderIdentifier} t={t} />
         </div>
         {pagination}
       </section>

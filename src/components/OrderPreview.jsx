@@ -89,10 +89,11 @@ export default function OrderPreview({ order, language, t, direction, pageSize, 
               </div>
             ) : !cards ? <p role="status">{t.loading}</p> : (
               <table className="data-table">
-                <thead><tr><th>{t.cardId}</th><th>{t.serialNumber}</th><th>{t.pin}</th><th>{t.cardExpirationDate}</th><th>{t.status}</th><th>{t.action}</th></tr></thead>
+                <thead><tr><th scope="col" aria-label={t.rowNumber}>#</th><th>{t.cardId}</th><th>{t.serialNumber}</th><th>{t.pin}</th><th>{t.cardExpirationDate}</th><th>{t.status}</th><th>{t.action}</th></tr></thead>
                 <tbody>
-                  {cards.cards.map((card) => (
+                  {cards.cards.map((card, index) => (
                     <tr key={card.id}>
+                      <td>{offset + index + 1}</td>
                       <td>{renderIdentifier(card.cardId, t.cardId, 'card-id')}</td>
                       <td className="code-cell">{renderIdentifier(card.serial, t.serialNumber)}</td>
                       <td className="code-cell">{maskPin(card.pin)}</td>
@@ -105,7 +106,7 @@ export default function OrderPreview({ order, language, t, direction, pageSize, 
                       </button></td>
                     </tr>
                   ))}
-                  {!cards.cards.length && <tr><td className="empty-cell" colSpan="6">{t.noMatchingCards}</td></tr>}
+                  {!cards.cards.length && <tr><td className="empty-cell" colSpan="7">{t.noMatchingCards}</td></tr>}
                 </tbody>
               </table>
             )}

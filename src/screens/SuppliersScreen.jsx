@@ -23,10 +23,11 @@ export default function SuppliersScreen({ t, direction, matchingSuppliers, filte
         {loadingSuppliers && <div className="loading-bar" aria-label={t.loading} />}
         <div className="table-scroll">
           <table className="data-table">
-            <thead><tr><th>{t.supplierName}</th><th>{t.supplierContact}</th><th>{t.supplierNotes}</th><th>{t.status}</th><th>{t.navOrders}</th><th>{t.totalCards}</th><th>{t.availableCards}</th><th>{t.soldCards}</th><th>{t.action}</th></tr></thead>
+            <thead><tr><th scope="col" aria-label={t.rowNumber}>#</th><th>{t.supplierName}</th><th>{t.supplierContact}</th><th>{t.supplierNotes}</th><th>{t.status}</th><th>{t.navOrders}</th><th>{t.totalCards}</th><th>{t.availableCards}</th><th>{t.soldCards}</th><th>{t.action}</th></tr></thead>
             <tbody>
-              {displayedSuppliers.map((supplier) => (
+              {displayedSuppliers.map((supplier, index) => (
                 <tr key={supplier.id}>
+                  <td>{(preparingPrint ? 0 : supplierPageOffset) + index + 1}</td>
                   <td className="strong">{supplier.name}</td>
                   <td><span className="supplier-detail-text">{supplier.contact || '—'}</span></td>
                   <td><span className="supplier-detail-text">{supplier.notes || '—'}</span></td>
@@ -39,7 +40,7 @@ export default function SuppliersScreen({ t, direction, matchingSuppliers, filte
                   </div></td>
                 </tr>
               ))}
-              {!matchingSuppliers.length && <tr><td colSpan="9" className="empty-cell">{loadingSuppliers ? t.loading : t.noSuppliers}</td></tr>}
+              {!matchingSuppliers.length && <tr><td colSpan="10" className="empty-cell">{loadingSuppliers ? t.loading : t.noSuppliers}</td></tr>}
             </tbody>
           </table>
         </div>

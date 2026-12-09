@@ -31,10 +31,11 @@ export default function ImportDialogs({ queue, t, renderIdentifier }) {
             </label>
             <div className="table-scroll">
               <table className="data-table">
-                <thead><tr><th>{t.serialNumber}</th><th>{t.cardId}</th><th>{t.category}</th><th>{t.batch}</th><th>{t.supplierCompany}</th><th>{t.status}</th><th>{t.printId}</th></tr></thead>
+                <thead><tr><th scope="col" aria-label={t.rowNumber}>#</th><th>{t.serialNumber}</th><th>{t.cardId}</th><th>{t.category}</th><th>{t.batch}</th><th>{t.supplierCompany}</th><th>{t.status}</th><th>{t.printId}</th></tr></thead>
                 <tbody>
                   {matchingDuplicates.slice(duplicateOffset, duplicateOffset + 50).map((card, index) => (
                     <tr key={duplicateOffset + index}>
+                      <td>{duplicateOffset + index + 1}</td>
                       <td className="code-cell">{renderIdentifier(card.serial, t.serialNumber)}</td>
                       <td className="code-cell">{renderIdentifier(card.cardId, t.cardId)}</td>
                       <td>{getCategoryLabel(card.category)}</td>
@@ -44,7 +45,7 @@ export default function ImportDialogs({ queue, t, renderIdentifier }) {
                       <td className="code-cell">{renderIdentifier(card.printId, t.printId)}</td>
                     </tr>
                   ))}
-                  {!matchingDuplicates.length && <tr><td className="empty-cell" colSpan="7">{t.noMatchingCards}</td></tr>}
+                  {!matchingDuplicates.length && <tr><td className="empty-cell" colSpan="8">{t.noMatchingCards}</td></tr>}
                 </tbody>
               </table>
             </div>

@@ -5,11 +5,11 @@ import {
   FiBarChart2,
   FiBriefcase,
   FiCommand,
-  FiDownload,
   FiFileText,
   FiHome,
   FiLayers,
   FiSearch,
+  FiSettings,
   FiShoppingBag,
   FiTruck,
   FiUploadCloud,
@@ -27,6 +27,7 @@ import CompanySelect from './components/CompanySelect.jsx';
 import CategoriesScreen from './screens/CategoriesScreen.jsx';
 import CompaniesScreen from './screens/CompaniesScreen.jsx';
 import DashboardScreen from './screens/DashboardScreen.jsx';
+import DataManagementScreen from './screens/DataManagementScreen.jsx';
 import ImportDialogs from './components/ImportDialogs.jsx';
 import ImportScreen from './screens/ImportScreen.jsx';
 import InventoryPagination from './components/InventoryPagination.jsx';
@@ -150,8 +151,7 @@ function App() {
   const [savingSale, setSavingSale] = useState(false);
   const [printingSale, setPrintingSale] = useState(false);
   const [bulkSaleForm, setBulkSaleForm] = useState({ category: '', quantity: '', companyId: '', source: '', saleDate: today(), exportFormat: 'txt' });
-  const [bulkSaleRows, setBulkSaleRows] = useState([{ id: 1, category: '', quantity: '' }]);
-  const nextBulkSaleRow = useRef(2);
+  const [bulkSaleRows, setBulkSaleRows] = useState([]);
   const bulkSaleBusy = useRef(false);
   const [savingBulkSale, setSavingBulkSale] = useState(false);
   const [returningCard, setReturningCard] = useState(null);
@@ -827,7 +827,7 @@ function App() {
         category: row.category, quantity: Number(row.quantity), companyId: Number(bulkSaleForm.companyId),
         source: bulkSaleForm.source, saleDate: bulkSaleForm.saleDate, exportFormat: 'txt',
       });
-      setBulkSaleRows((current) => current.filter((item) => item.id !== row.id));
+      setBulkSaleRows((current) => current.filter((item) => item.category !== row.category));
       const soldIds = new Set(soldCards.map((card) => card.id));
       setSelectedIds((current) => current.filter((id) => !soldIds.has(id)));
       await loadData();
@@ -1064,6 +1064,10 @@ function App() {
               <Icon /><span>{t[`nav${id[0].toUpperCase()}${id.slice(1)}`]}</span>{activePage === id && <i />}
             </button>
           ))}
+          <button type="button" className={`nav-link nav-link-data-management ${activePage === 'dataManagement' ? 'active' : ''}`}
+            onClick={() => setActivePage('dataManagement')} aria-label={t.navDataManagement} title={t.navDataManagement}>
+            <FiSettings /><span>{t.navDataManagement}</span>{activePage === 'dataManagement' && <i />}
+          </button>
         </nav>
       </aside>
 
@@ -1074,8 +1078,6 @@ function App() {
               if (isBulkReturn) setReturnFilters({ ...returnFilters, query: event.target.value, offset: 0 });
               else { setSearch(event.target.value); setOffset(0); }
             }} placeholder={t.headerSearch} /></label>
-            <button className="button button-outline" disabled={backingUp || restoring || resetting || configuringBackup || automaticBackup?.running} onClick={backupDatabase}><FiDownload />{backingUp ? t.backingUp : t.backupDatabase}</button>
-            <button className="button button-outline" disabled={backingUp || restoring || resetting || configuringBackup || automaticBackup?.running} onClick={restoreDatabase}><FiUploadCloud />{restoring ? t.restoring : t.restoreDatabase}</button>
             <button className="language-toggle" onClick={toggleLanguage} aria-label={t.switchLanguageLabel}>{t.switchLanguage}</button>
           </div>
         </header>
@@ -1094,8 +1096,11 @@ function App() {
           {notice && !(activePage === 'sales' && selectedSaleRecord) && <div className={`notice ${notice.type}`} role="status"><span>{notice.text}</span><button onClick={() => setNotice(null)} aria-label={t.closeNotice}><FiX /></button></div>}
           {loading && <div className="loading-bar" aria-label={t.loading} />}
           {activePage === 'home' && <DashboardScreen t={t} dashboard={dashboard} sales={sales}
-            onOpenSale={(id) => { setActivePage('sales'); openSaleDetails(id); }} onReset={resetDatabase}
-            resetting={resetting} resetDisabled={resetting || backingUp || restoring || configuringBackup || automaticBackup?.running} />}
+            onOpenSale={(id) => { setActivePage('sales'); openSaleDetails(id); }} />}
+          {activePage === 'dataManagement' && <DataManagementScreen t={t}
+            disabled={backingUp || restoring || resetting || configuringBackup || automaticBackup?.running}
+            backingUp={backingUp} restoring={restoring} resetting={resetting}
+            onBackup={backupDatabase} onRestore={restoreDatabase} onReset={resetDatabase} />}
           {activePage === 'inventory' && <InventoryScreen t={t} dashboard={dashboard} cards={cards} totalCards={totalCards}
             filters={{ search, setSearch, statusFilter, setStatusFilter, categoryFilter, setCategoryFilter, setOffset }}
             selection={{ selectedIds, setSelectedIds, setSaleDialogOpen, exportSelectedCards, printingSale, setReturningCard }}
@@ -1104,12 +1109,9 @@ function App() {
             onSave={saveCategory} onSetDeleted={setCategoryDeleted} />}
           {activePage === 'companies' && <CompaniesScreen t={t} language={language} companies={companies}
             loading={loadingCompanies} onSave={saveCompany} onRetry={loadCompanies} />}
-          {activePage === 'bulkSale' && <BulkSaleScreen t={t} direction={direction} dashboard={dashboard} companies={companies} form={bulkSaleForm} setForm={setBulkSaleForm}
+          {activePage === 'bulkSale' && <BulkSaleScreen t={t} direction={direction} dashboard={dashboard} categories={categories} companies={companies} form={bulkSaleForm} setForm={setBulkSaleForm}
             onSubmit={submitBulkSale} onManageCompanies={() => setActivePage('companies')} saving={savingBulkSale} loading={loading || loadingCompanies}
-            rows={bulkSaleRows} setRows={setBulkSaleRows} addRow={() => {
-              const id = nextBulkSaleRow.current++;
-              setBulkSaleRows((current) => [...current, { id, category: '', quantity: '' }]);
-            }}
+            rows={bulkSaleRows} setRows={setBulkSaleRows}
             onExportRow={exportBulkRow} onExportAll={exportAllBulkRows} />}
           {isBulkReturn && <BulkReturnScreen t={t} dashboard={dashboard} cards={cards} loading={loading} savingBulkReturn={savingBulkReturn}
             state={{ returnMethod, returnPrintId, returnSingleIdentifier, returnRangeForm, returnFilters, rangeReturnMode, cardReturnRange, rangeMatches, returnIds }}
