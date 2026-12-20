@@ -6,11 +6,9 @@ import CompanySelect from './CompanySelect.jsx';
 
 export default function MultiBulkSale({ t, direction, dashboard, categories, companies, form, setForm, rows, setRows, onExportRow, onExportAll, onManageCompanies, saving, loading }) {
   const [exportChoiceOpen, setExportChoiceOpen] = useState(false);
-  const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
-  const [password, setPassword] = useState('');
-  const [confirmation, setConfirmation] = useState('');
-  const [passwordMismatch, setPasswordMismatch] = useState(false);
+  const [missingPinOpen, setMissingPinOpen] = useState(false);
   const companyValid = companies?.some((company) => String(company.id) === form.companyId);
+  const selectedCompany = companies?.find((company) => String(company.id) === form.companyId);
   const stock = new Map(dashboard.categories.map((item) => [item.category, item.available]));
   const categoryLabels = new Map(categories.filter((category) => !category.deleted).map(({ code, label }) => [code, label]));
   for (const { category } of [...dashboard.categories, ...rows]) {
@@ -28,37 +26,13 @@ export default function MultiBulkSale({ t, direction, dashboard, categories, com
   };
   const selectProtectedExport = () => {
     setExportChoiceOpen(false);
-    setPassword('');
-    setConfirmation('');
-    setPasswordMismatch(false);
-    setPasswordDialogOpen(true);
+    if (!selectedCompany?.hasZipPin) setMissingPinOpen(true);
+    else onExportAll('zip');
   };
   const selectPlainExport = () => {
     setExportChoiceOpen(false);
     onExportAll('txt-folder');
   };
-  const submitProtectedExport = async (event) => {
-    event.preventDefault();
-    if (password !== confirmation) {
-      setPasswordMismatch(true);
-      return;
-    }
-    try {
-      await onExportAll('zip', password);
-    } finally {
-      setPassword('');
-      setConfirmation('');
-      setPasswordDialogOpen(false);
-    }
-  };
-  const closePasswordDialog = () => {
-    if (saving) return;
-    setPassword('');
-    setConfirmation('');
-    setPasswordMismatch(false);
-    setPasswordDialogOpen(false);
-  };
-
   return (
     <>
     <form className="panel" onSubmit={requestExportAll}>
@@ -120,34 +94,16 @@ export default function MultiBulkSale({ t, direction, dashboard, categories, com
         </button>
       </div>
     </form>
-    {passwordDialogOpen && createPortal(
+    {missingPinOpen && createPortal(
       <div className="modal-backdrop" role="presentation">
-        <form className="sale-modal" role="dialog" aria-modal="true" aria-labelledby="bulk-export-password-title"
-          onSubmit={submitProtectedExport} dir={direction}>
+        <div className="sale-modal" role="dialog" aria-modal="true" aria-labelledby="bulk-export-password-title" dir={direction}>
           <h2 id="bulk-export-password-title">{t.bulkZipPasswordTitle}</h2>
-          <p>{t.bulkZipPasswordDescription}</p>
-          <label>{t.bulkZipPassword}
-            <input autoFocus required type="password" autoComplete="new-password" inputMode="numeric"
-              pattern="[0-9]{6}" minLength={6} maxLength={6}
-              disabled={saving} value={password} onChange={(event) => {
-                setPassword(event.target.value.replace(/[^0-9]/g, '').slice(0, 6));
-                setPasswordMismatch(false);
-              }} />
-          </label>
-          <label>{t.bulkZipConfirmPassword}
-            <input required type="password" autoComplete="new-password" inputMode="numeric"
-              pattern="[0-9]{6}" minLength={6} maxLength={6}
-              disabled={saving} value={confirmation} onChange={(event) => {
-                setConfirmation(event.target.value.replace(/[^0-9]/g, '').slice(0, 6));
-                setPasswordMismatch(false);
-              }} />
-          </label>
-          {passwordMismatch && <p className="import-row-error" role="alert">{t.bulkZipPasswordMismatch}</p>}
+          <p>{t.companyPinRequired}</p>
           <div className="modal-actions">
-            <button type="button" className="button button-outline" disabled={saving} onClick={closePasswordDialog}>{t.cancel}</button>
-            <button type="submit" className="button button-primary" disabled={saving}>{saving ? t.savingSale : t.bulkZipCreate}</button>
+            <button type="button" className="button button-outline" onClick={() => setMissingPinOpen(false)}>{t.cancel}</button>
+            <button type="button" className="button button-primary" onClick={() => { setMissingPinOpen(false); onManageCompanies(); }}>{t.manageCompanies}</button>
           </div>
-        </form>
+        </div>
       </div>,
       document.body,
     )}

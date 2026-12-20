@@ -267,6 +267,7 @@ button:disabled {
 }
 
 .language-toggle {
+  flex-shrink: 0;
   min-height: 38px;
   padding: 0 12px;
   border: 1px solid #e3e6ee;
@@ -275,6 +276,7 @@ button:disabled {
   background: #fff;
   font-size: 12px;
   font-weight: 650;
+  white-space: nowrap;
 }
 
 .language-toggle:hover {
@@ -327,6 +329,38 @@ button:disabled {
   width: 28px;
   height: 28px;
   object-fit: contain;
+}
+
+.login-card form,
+.login-card form label {
+  display: grid;
+  gap: 8px;
+}
+
+.login-card form {
+  margin-top: 16px;
+  text-align: start;
+}
+
+.login-card form input:not([type="checkbox"]) {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid #d5dbe6;
+  border-radius: 7px;
+}
+
+.login-card .login-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.login-recovery-code {
+  display: block;
+  padding: 10px;
+  overflow-wrap: anywhere;
+  user-select: all;
 }
 
 .page-content.inventory-page,
@@ -1286,6 +1320,12 @@ button:disabled {
 
 .icon-button:disabled {
   background: #f7f8fb;
+}
+
+.company-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .import-file-groups {

@@ -2,6 +2,12 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('cardApp', {
   getVersion: () => ipcRenderer.invoke('app:version'),
+  getLoginStatus: () => ipcRenderer.invoke('auth:status'),
+  prepareLoginSetup: () => ipcRenderer.invoke('auth:prepare'),
+  setupLogin: (password, code) => ipcRenderer.invoke('auth:setup', password, code),
+  login: (password) => ipcRenderer.invoke('auth:login', password),
+  recoverLogin: (code, password) => ipcRenderer.invoke('auth:recover', code, password),
+  logout: () => ipcRenderer.invoke('auth:logout'),
   copyIdentifier: (identifier) => ipcRenderer.invoke('clipboard:copy-identifier', identifier),
   getDashboard: () => ipcRenderer.invoke('cards:dashboard'),
   listCards: (filters) => ipcRenderer.invoke('cards:list', filters),
@@ -28,6 +34,7 @@ contextBridge.exposeInMainWorld('cardApp', {
   saveCategory: (category) => ipcRenderer.invoke('categories:save', category),
   setCategoryDeleted: (code, deleted) => ipcRenderer.invoke('categories:set-deleted', code, deleted),
   listCompanies: () => ipcRenderer.invoke('companies:list'),
+  revealCompanyPin: (companyId) => ipcRenderer.invoke('companies:reveal-pin', companyId),
   saveCompany: (company) => ipcRenderer.invoke('companies:save', company),
   listSuppliers: () => ipcRenderer.invoke('suppliers:list'),
   saveSupplier: (supplier) => ipcRenderer.invoke('suppliers:save', supplier),

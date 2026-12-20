@@ -6,7 +6,7 @@ import { messages } from '../i18n.js';
 import BulkSaleScreen from './BulkSaleScreen.jsx';
 import { categories, chooseOption, dashboard, t } from './test-helpers.jsx';
 
-const companies = [{ id: 1, name: 'Buyer A', saleCount: 0 }, { id: 2, name: 'Buyer B', saleCount: 0 }];
+const companies = [{ id: 1, name: 'Buyer A', saleCount: 0, hasZipPin: true }, { id: 2, name: 'Buyer B', saleCount: 0, hasZipPin: false }];
 const form = { category: 'EV1', quantity: '2', companyId: '1', source: '', saleDate: '2025-01-01', exportFormat: 'txt' };
 const multiDashboard = { ...dashboard, categories: [...dashboard.categories, { category: 'EV2', available: 3, sold: 0 }] };
 
@@ -99,7 +99,7 @@ describe('BulkSaleScreen', () => {
     expect(screen.getByLabelText(t.bulkSelectCategory('1000IQD')).disabled).toBe(true);
   });
 
-  it('protects Export All with a confirmed passphrase and keeps the existing cancellation behavior', async () => {
+  it('uses the saved company PIN and keeps the existing cancellation behavior', async () => {
     const ar = messages.ar;
     const exportBulkSalesZip = vi.fn()
       .mockResolvedValueOnce({ canceled: true })
@@ -129,49 +129,36 @@ describe('BulkSaleScreen', () => {
     fireEvent.change(screen.getByLabelText(ar.bulkQuantityForCategory('2000IQD')), { target: { value: '2' } });
     fireEvent.click(screen.getByRole('button', { name: ar.bulkExportAll }));
     fireEvent.click(screen.getByRole('button', { name: ar.bulkExportProtected }));
-    const enterPassphrase = () => {
-      fireEvent.change(screen.getByLabelText(ar.bulkZipPassword), { target: { value: '482916' } });
-      fireEvent.change(screen.getByLabelText(ar.bulkZipConfirmPassword), { target: { value: '482916' } });
-      fireEvent.click(screen.getByRole('button', { name: ar.bulkZipCreate }));
-    };
-    enterPassphrase();
     await waitFor(() => expect(exportBulkSalesZip).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getByRole('button', { name: ar.bulkExportAll }).disabled).toBe(false));
     expect(screen.getByLabelText(ar.bulkQuantityForCategory('1000IQD')).value).toBe('1');
     fireEvent.click(screen.getByRole('button', { name: ar.bulkExportAll }));
     fireEvent.click(screen.getByRole('button', { name: ar.bulkExportProtected }));
-    enterPassphrase();
     await screen.findByText(/P-1.*disk error/);
     expect(exportBulkSalesZip).toHaveBeenLastCalledWith(expect.objectContaining({
-      companyId: 1, format: 'zip', password: '482916',
+      companyId: 1, format: 'zip',
       rows: [{ category: 'EV1', quantity: 1 }, { category: 'EV2', quantity: 2 }],
     }));
     expect(screen.getByLabelText(ar.bulkSelectCategory('1000IQD')).checked).toBe(false);
     expect(screen.getByLabelText(ar.bulkSelectCategory('2000IQD')).checked).toBe(false);
   });
 
-  it('requires matching passwords before starting the protected export', () => {
+  it('requires a saved PIN before starting the protected export', () => {
     const exportAll = vi.fn();
+    const manage = vi.fn();
     function Screen() {
       const [rows] = useState([{ category: 'EV1', quantity: '2' }]);
-      return <BulkSaleScreen t={t} direction="ltr" dashboard={dashboard} categories={categories} companies={companies} form={form} setForm={() => {}}
-        rows={rows} setRows={() => {}} onExportRow={() => {}} onExportAll={exportAll} />;
+      return <BulkSaleScreen t={t} direction="ltr" dashboard={dashboard} categories={categories} companies={companies} form={{ ...form, companyId: '2' }} setForm={() => {}}
+        rows={rows} setRows={() => {}} onExportRow={() => {}} onExportAll={exportAll} onManageCompanies={manage} />;
     }
     render(<Screen />);
     fireEvent.click(screen.getByRole('button', { name: t.bulkMultiMode }));
     fireEvent.click(screen.getByRole('button', { name: t.bulkExportAll }));
     fireEvent.click(screen.getByRole('button', { name: t.bulkExportProtected }));
-    const password = screen.getByLabelText(t.bulkZipPassword);
-    expect(password.getAttribute('minlength')).toBe('6');
-    expect(password.getAttribute('maxlength')).toBe('6');
-    expect(password.getAttribute('inputmode')).toBe('numeric');
-    fireEvent.change(password, { target: { value: '12ab56' } });
-    expect(password.value).toBe('1256');
-    fireEvent.change(password, { target: { value: '482916' } });
-    fireEvent.change(screen.getByLabelText(t.bulkZipConfirmPassword), { target: { value: '482915' } });
-    fireEvent.click(screen.getByRole('button', { name: t.bulkZipCreate }));
-    expect(screen.getByRole('alert').textContent).toBe(t.bulkZipPasswordMismatch);
+    expect(screen.getByText(t.companyPinRequired)).toBeTruthy();
     expect(exportAll).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('dialog').querySelector('.button-primary'));
+    expect(manage).toHaveBeenCalledOnce();
   });
 
   it('exports only selected categories as ordinary TXT without asking for a PIN', async () => {

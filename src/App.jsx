@@ -70,13 +70,16 @@ const encodeBase64 = (value) => {
   return btoa(binary);
 };
 
-function App() {
-  const [language, setLanguage] = useState('ar');
+function App({ initialLanguage = 'ar', onLogout }) {
+  const [language, setLanguage] = useState(initialLanguage);
   const t = messages[language];
   const direction = language === 'ar' ? 'rtl' : 'ltr';
   const [activePage, setActivePage] = useState('home');
   const [appVersion, setAppVersion] = useState(null);
   const [versionError, setVersionError] = useState(false);
+  const [logoutOpen, setLogoutOpen] = useState(false);
+  const [logoutBusy, setLogoutBusy] = useState(false);
+  const [logoutError, setLogoutError] = useState('');
   const [cards, setCards] = useState([]);
   const [totalCards, setTotalCards] = useState(0);
   const [dashboard, setDashboard] = useState({ total: 0, available: 0, sold: 0, soldToday: 0, categories: [] });
@@ -310,6 +313,11 @@ function App() {
     setCompanies(result);
     setNotice({ type: 'success', text: t.companySaved });
     await loadData();
+  };
+
+  const revealCompanyPin = async (companyId) => {
+    if (typeof window.cardApp?.revealCompanyPin !== 'function') throw new Error(t.companiesRestart);
+    return window.cardApp.revealCompanyPin(companyId);
   };
 
   const loadOrders = useCallback(async () => {
@@ -557,6 +565,22 @@ function App() {
       await loadData();
     },
   });
+
+  const confirmLogout = async (event) => {
+    event.preventDefault();
+    if (logoutBusy) return;
+    setLogoutBusy(true);
+    setLogoutError('');
+    try {
+      if (typeof window.cardApp?.logout !== 'function') throw new Error(t.loginRestart);
+      await window.cardApp.logout();
+      onLogout(language);
+    } catch (error) {
+      console.error('Unable to sign out', error);
+      setLogoutError(t.logoutFailed(localizeError(error, language)));
+      setLogoutBusy(false);
+    }
+  };
 
   const confirmOrderAction = async (event) => {
     event.preventDefault();
@@ -842,7 +866,7 @@ function App() {
     }
   };
 
-  const exportAllBulkRows = async (format, password) => {
+  const exportAllBulkRows = async (format) => {
     if (bulkSaleBusy.current) return;
     bulkSaleBusy.current = true;
     setSavingBulkSale(true);
@@ -851,7 +875,7 @@ function App() {
       const result = await window.cardApp.exportBulkSalesZip({
         rows: bulkSaleRows.map(({ category, quantity }) => ({ category, quantity: Number(quantity) })),
         companyId: Number(bulkSaleForm.companyId), source: bulkSaleForm.source, saleDate: bulkSaleForm.saleDate,
-        format, password,
+        format,
       });
       if (result.canceled) return;
       setBulkSaleRows([]);
@@ -1081,6 +1105,9 @@ function App() {
               else { setSearch(event.target.value); setOffset(0); }
             }} placeholder={t.headerSearch} /></label>
             <button className="language-toggle" onClick={toggleLanguage} aria-label={t.switchLanguageLabel}>{t.switchLanguage}</button>
+            {onLogout && <button type="button" className="language-toggle" onClick={() => { setLogoutError(''); setLogoutOpen(true); }}
+              disabled={backingUp || restoring || resetting || configuringBackup || savingOrder || savingSupplier || savingSale || printingSale ||
+                savingBulkSale || savingBulkReturn || savingReturn || importQueue.loadingImportFiles || importQueue.uploadingImports}>{t.logout}</button>}
           </div>
         </header>
 
@@ -1110,7 +1137,7 @@ function App() {
           {activePage === 'categories' && <CategoriesScreen t={t} language={language} categories={categories}
             onSave={saveCategory} onSetDeleted={setCategoryDeleted} />}
           {activePage === 'companies' && <CompaniesScreen t={t} language={language} companies={companies}
-            loading={loadingCompanies} onSave={saveCompany} onRetry={loadCompanies} />}
+            loading={loadingCompanies} onSave={saveCompany} onRevealPin={revealCompanyPin} onRetry={loadCompanies} />}
           {activePage === 'bulkSale' && <BulkSaleScreen t={t} direction={direction} dashboard={dashboard} categories={categories} companies={companies} form={bulkSaleForm} setForm={setBulkSaleForm}
             onSubmit={submitBulkSale} onManageCompanies={() => setActivePage('companies')} saving={savingBulkSale} loading={loading || loadingCompanies}
             rows={bulkSaleRows} setRows={setBulkSaleRows}
@@ -1163,6 +1190,19 @@ function App() {
       </div>
 
       <ImportDialogs queue={importQueue} t={t} renderIdentifier={renderIdentifier} />
+      {logoutOpen && (
+        <div className="modal-backdrop" role="presentation">
+          <form className="sale-modal" role="dialog" aria-modal="true" aria-labelledby="logout-title" onSubmit={confirmLogout}>
+            <h2 id="logout-title">{t.logout}</h2>
+            <p>{t.logoutWarning}</p>
+            {logoutError && <div className="notice error" role="alert">{logoutError}</div>}
+            <div className="modal-actions">
+              <button type="button" className="button button-outline" autoFocus disabled={logoutBusy} onClick={() => setLogoutOpen(false)}>{t.cancel}</button>
+              <button type="submit" className="button button-primary" disabled={logoutBusy}>{logoutBusy ? t.loading : t.logout}</button>
+            </div>
+          </form>
+        </div>
+      )}
       {previewOrder && (
         <OrderPreview order={previewOrder} language={language} t={t} direction={direction}
           pageSize={previewOrderPageSize} setPageSize={setPreviewOrderPageSize}

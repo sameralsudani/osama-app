@@ -158,6 +158,7 @@ function createDatabase(databasePath) {
   db.exec('CREATE INDEX IF NOT EXISTS idx_cards_order ON cards(order_id)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_cards_supplier ON cards(supplier_id)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_orders_supplier ON supplier_orders(supplier_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_sale_cards_card ON sale_cards(card_id)');
 
   const insertOrder = db.prepare(`
     INSERT INTO supplier_orders (company, category, quantity, order_date, status, batch, supplier_id, created_at_utc)
@@ -218,7 +219,7 @@ function createDatabase(databasePath) {
     return company;
   }
 
-  const saveCompany = db.transaction(({ id, name } = {}) => {
+  const saveCompany = db.transaction(({ id, name, encryptedZipPin } = {}) => {
     name = String(name ?? '').trim();
     if (!name) throw new Error('Company name is required.');
     if (id !== undefined) getCompany(id);
@@ -226,18 +227,24 @@ function createDatabase(databasePath) {
       throw new Error('A company with this name already exists.');
     }
     if (id === undefined) {
-      id = Number(db.prepare('INSERT INTO companies (name) VALUES (?)').run(name).lastInsertRowid);
+      id = Number(db.prepare('INSERT INTO companies (name, zip_pin) VALUES (?, ?)').run(name, encryptedZipPin ?? null).lastInsertRowid);
     } else {
       db.prepare('UPDATE companies SET name = ? WHERE id = ?').run(name, id);
+      if (encryptedZipPin !== undefined) db.prepare('UPDATE companies SET zip_pin = ? WHERE id = ?').run(encryptedZipPin, id);
     }
     return getCompany(id);
   });
 
   function listCompanies() {
     return db.prepare(`
-      SELECT co.id, co.name, (SELECT COUNT(*) FROM sales s WHERE s.company_id = co.id) AS saleCount
+      SELECT co.id, co.name, co.zip_pin IS NOT NULL AS hasZipPin, (SELECT COUNT(*) FROM sales s WHERE s.company_id = co.id) AS saleCount
       FROM companies co ORDER BY co.name COLLATE NOCASE, co.id
-    `).all();
+    `).all().map((company) => ({ ...company, hasZipPin: Boolean(company.hasZipPin) }));
+  }
+
+  function getCompanyZipPin(companyId) {
+    getCompany(companyId);
+    return db.prepare('SELECT zip_pin FROM companies WHERE id = ?').get(companyId).zip_pin;
   }
 
   const saveSupplier = db.transaction(({ id, name, contact = '', notes = '' }) => {
@@ -902,6 +909,7 @@ function createDatabase(databasePath) {
     importCards: (cards, metadata = {}) => importCards.immediate(cards, metadata),
     listOrders,
     listCompanies,
+    getCompanyZipPin,
     saveCompany: (company) => saveCompany.immediate(company),
     listCategories,
     saveCategory: (category) => saveCategory.immediate(category),

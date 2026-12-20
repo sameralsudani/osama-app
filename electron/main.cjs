@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createDatabase } = require('./database.cjs');
@@ -7,6 +7,7 @@ const { createAutomaticBackupManager } = require('./automatic-backup.cjs');
 const { buildCardPdfHtml } = require('./card-pdf.cjs');
 const { formatCardTxt, formatLocalDateTime, txtFileName } = require('./card-txt.mjs');
 const { createEncryptedZip } = require('./secure-zip.cjs');
+const { createLocalAuth } = require('./local-auth.cjs');
 
 let mainWindow;
 let database;
@@ -18,9 +19,37 @@ let automaticBackup;
 let automaticBackupTimer;
 let nextAutomaticAttempt = 0;
 let bulkExportInProgress = false;
+let localAuth;
+let authenticated = false;
+let windowSession = 0;
+
+function requireSecureStorage() {
+  if (!safeStorage?.isEncryptionAvailable() ||
+      (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')) {
+    throw new Error('Secure PIN storage is unavailable on this computer.');
+  }
+}
+
+function companyZipPin(companyId) {
+  const encrypted = database.getCompanyZipPin(companyId);
+  if (!encrypted) throw new Error('Set a ZIP PIN for this company before exporting.');
+  requireSecureStorage();
+  let pin;
+  try {
+    pin = safeStorage.decryptString(Buffer.from(encrypted, 'base64'));
+  } catch (error) {
+    throw new Error('Cannot unlock this company ZIP PIN. Edit the company and set it again.', { cause: error });
+  }
+  if (!/^[0-9]{6}$/.test(pin)) throw new Error('Cannot unlock this company ZIP PIN. Edit the company and set it again.');
+  return pin;
+}
+
+function requireLogin() {
+  if (!authenticated) throw new Error('Sign in before accessing app data.');
+}
 
 function publishAutomaticBackupStatus() {
-  if (mainWindow && !mainWindow.isDestroyed()) {
+  if (authenticated && mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('database:automatic-backup-status', automaticBackup.status());
   }
 }
@@ -88,6 +117,7 @@ function createWindow() {
   mainWindow.on('close', (event) => {
     if (restoreInProgress || resetInProgress || backupInProgress || bulkExportInProgress) event.preventDefault();
   });
+  mainWindow.on('closed', () => { authenticated = false; windowSession += 1; });
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   if (app.isPackaged) {
     mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
@@ -98,11 +128,38 @@ function createWindow() {
 
 function registerHandlers() {
   ipcMain.handle('app:version', () => app.getVersion());
+  ipcMain.handle('auth:status', async () => ({ configured: await localAuth.configured(), authenticated }));
+  ipcMain.handle('auth:prepare', () => localAuth.prepareSetup());
+  const completeLogin = async (action) => {
+    const session = windowSession;
+    await action();
+    if (session !== windowSession) throw new Error('The login window was closed. Sign in again.');
+    authenticated = true;
+  };
+  ipcMain.handle('auth:setup', async (_event, password, code) => {
+    await completeLogin(() => localAuth.setup(password, code));
+  });
+  ipcMain.handle('auth:login', async (_event, password) => {
+    await completeLogin(() => localAuth.login(password));
+  });
+  ipcMain.handle('auth:recover', async (_event, code, password) => {
+    await completeLogin(() => localAuth.recover(code, password));
+  });
+  ipcMain.handle('auth:logout', () => {
+    requireLogin();
+    if (activeOperations || backupInProgress || restoreInProgress || resetInProgress || bulkExportInProgress) {
+      throw new Error('Wait for the current operation to finish before signing out.');
+    }
+    authenticated = false;
+    windowSession += 1;
+  });
   ipcMain.handle('clipboard:copy-identifier', (_event, identifier) => {
+    requireLogin();
     if (typeof identifier !== 'string' || !identifier.trim()) throw new Error('Invalid identifier.');
     clipboard.writeText(identifier);
   });
   const handle = (channel, handler) => ipcMain.handle(channel, async (...args) => {
+    requireLogin();
     if (restoreInProgress) throw new Error('A database restore is in progress.');
     if (resetInProgress) throw new Error('A database reset is in progress.');
     activeOperations += 1;
@@ -125,9 +182,7 @@ function registerHandlers() {
     if (bulkExportInProgress) throw new Error('A bulk export is already in progress.');
     const format = request?.format ?? 'zip';
     if (!['zip', 'txt-folder'].includes(format)) throw new Error('Invalid bulk export format.');
-    if (format === 'zip' && (typeof request?.password !== 'string' || !/^[0-9]{6}$/.test(request.password))) {
-      throw new Error('The ZIP password must be exactly 6 digits.');
-    }
+    const password = format === 'zip' ? companyZipPin(request?.companyId) : undefined;
     bulkExportInProgress = true;
     try {
       const selection = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory', 'createDirectory'] });
@@ -136,7 +191,6 @@ function registerHandlers() {
       const directory = selection.filePaths[0];
       const categoryLabels = Object.fromEntries(database.listCategories().map(({ code, label }) => [code, label]));
       const exportDate = new Date();
-      const password = request.password;
       const saleRequest = { ...request };
       delete saleRequest.password;
       delete saleRequest.format;
@@ -214,8 +268,18 @@ function registerHandlers() {
   handle('categories:save', (_event, category) => database.saveCategory(category));
   handle('categories:set-deleted', (_event, code, deleted) => database.setCategoryDeleted(code, deleted));
   handle('companies:list', () => database.listCompanies());
+  handle('companies:reveal-pin', (_event, companyId) => companyZipPin(companyId));
   handle('companies:save', (_event, company) => {
-    database.saveCompany(company);
+    const { id, name, pin } = company || {};
+    const fields = { id, name };
+    if (pin !== undefined && pin !== '') {
+      if (typeof pin !== 'string' || !/^[0-9]{6}$/.test(pin)) throw new Error('The ZIP password must be exactly 6 digits.');
+      requireSecureStorage();
+      fields.encryptedZipPin = safeStorage.encryptString(pin).toString('base64');
+    } else if (fields.id === undefined) {
+      throw new Error('Set a ZIP PIN for this company before exporting.');
+    }
+    database.saveCompany(fields);
     return database.listCompanies();
   });
   handle('suppliers:list', () => database.listSuppliers());
@@ -266,6 +330,7 @@ function registerHandlers() {
   });
 
   ipcMain.handle('database:restore', async (_event, language) => {
+    requireLogin();
     if (restoreInProgress) throw new Error('A database restore is already in progress.');
     if (resetInProgress) throw new Error('A database reset is in progress.');
     if (backupInProgress) throw new Error('Wait for the current database backup to finish.');
@@ -336,6 +401,7 @@ function registerHandlers() {
   });
 
   ipcMain.handle('database:reset', async (_event, language) => {
+    requireLogin();
     if (resetInProgress) throw new Error('A database reset is already in progress.');
     if (restoreInProgress) throw new Error('A database restore is in progress.');
     if (backupInProgress) throw new Error('Wait for the current database backup to finish.');
@@ -475,6 +541,7 @@ if (!app.requestSingleInstanceLock()) {
       app.dock.setIcon(path.join(__dirname, '..', 'public', 'app-icon.png'));
     }
     database = createDatabase(path.join(app.getPath('userData'), 'cards.sqlite'));
+    localAuth = createLocalAuth(path.join(app.getPath('userData'), 'login.json'));
     automaticBackup = createAutomaticBackupManager(database, path.join(app.getPath('userData'), 'automatic-backup-settings.json'));
     try {
       await automaticBackup.load();

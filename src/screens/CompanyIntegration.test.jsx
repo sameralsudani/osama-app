@@ -35,6 +35,8 @@ it('adds a buyer and uses its ID in manual and bulk sales', async () => {
   fireEvent.click(screen.getByRole('button', { name: t.manageCompanies }));
   fireEvent.click(await screen.findByRole('button', { name: t.addCompany }));
   fireEvent.change(screen.getByLabelText(t.companyName), { target: { value: 'Buyer' } });
+  fireEvent.change(screen.getByLabelText(t.bulkZipPassword), { target: { value: '123456' } });
+  fireEvent.change(screen.getByLabelText(t.bulkZipConfirmPassword), { target: { value: '123456' } });
   fireEvent.click(screen.getByRole('button', { name: t.saveCompany }));
   await screen.findByText(t.companySaved);
 

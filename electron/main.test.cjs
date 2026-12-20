@@ -9,6 +9,11 @@ const { createDatabase } = require('./database.cjs');
 const { createBackup, restoreBackup } = require('./backup.cjs');
 const Database = require('better-sqlite3');
 
+async function configureLogin(handlers) {
+  const code = await handlers.get('auth:prepare')();
+  await handlers.get('auth:setup')(null, 'test password', code);
+}
+
 test('restore IPC cancels safely, blocks conflicting operations, and restarts after success', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'card-restore-ipc-'));
   const databasePath = path.join(directory, 'cards.sqlite');
@@ -30,13 +35,14 @@ test('restore IPC cancels safely, blocks conflicting operations, and restarts af
     let copiedIdentifier;
     let clipboardError;
     let resolveReady;
+    const windowEvents = new Map();
     const ready = new Promise((resolve) => { resolveReady = resolve; });
     class Window {
       constructor() {
         this.webContents = { setWindowOpenHandler() {}, send() {} };
         resolveReady();
       }
-      on() {}
+      on(name, handler) { windowEvents.set(name, handler); }
       isDestroyed() { return false; }
       loadFile() {}
       static getAllWindows() { return []; }
@@ -78,6 +84,19 @@ test('restore IPC cancels safely, blocks conflicting operations, and restarts af
     vm.runInNewContext(fs.readFileSync(mainPath, 'utf8'), context, { filename: mainPath });
     await ready;
     await new Promise((resolve) => setImmediate(resolve));
+    await assert.rejects(handlers.get('cards:dashboard')(null), /Sign in/);
+    await assert.rejects(handlers.get('database:restore')(null, 'en'), /Sign in/);
+    assert.throws(() => handlers.get('clipboard:copy-identifier')(null, 'CARD-1'), /Sign in/);
+    await configureLogin(handlers);
+    windowEvents.get('closed')();
+    await assert.rejects(handlers.get('cards:dashboard')(null), /Sign in/);
+    await assert.rejects(handlers.get('auth:login')(null, 'wrong password'), /Incorrect/);
+    await handlers.get('auth:login')(null, 'test password');
+    assert.equal((await handlers.get('cards:dashboard')(null)).total, 2);
+    handlers.get('auth:logout')();
+    await assert.rejects(handlers.get('cards:dashboard')(null), /Sign in/);
+    await assert.rejects(handlers.get('database:reset')(null, 'en'), /Sign in/);
+    await handlers.get('auth:login')(null, 'test password');
     assert.equal(await handlers.get('app:version')(), '0.1.2-test');
     const copyIdentifier = handlers.get('clipboard:copy-identifier');
     copyIdentifier(null, '000012345678901');
@@ -105,6 +124,7 @@ test('restore IPC cancels safely, blocks conflicting operations, and restarts af
     openDialog = () => new Promise((resolve) => { cancelConfiguration = resolve; });
     const configuring = configure(null);
     await assert.rejects(restore(null, 'en'), /current database backup/);
+    assert.throws(() => handlers.get('auth:logout')(), /current operation/);
     cancelConfiguration({ canceled: true, filePaths: [] });
     assert.equal((await configuring).canceled, true);
     assert.equal((await handlers.get('database:automatic-backup-status')(null)).directory, null);
@@ -198,6 +218,7 @@ test('reset IPC requires confirmation and a verified backup, preserves settings,
     }, { filename: mainPath });
     await ready;
     await new Promise((resolve) => setImmediate(resolve));
+    await configureLogin(handlers);
     const configured = await handlers.get('database:configure-automatic-backup')(null);
     assert.equal(configured.status.directory, directory);
     const settingsPath = path.join(directory, 'automatic-backup-settings.json');
@@ -275,6 +296,9 @@ test('batch exports cancel safely, validate stock atomically, and handle ZIP and
     const appEvents = new Map();
     let openDialog = async () => ({ canceled: true, filePaths: [] });
     let failArchive = false;
+    let encryptionAvailable = true;
+    let lastZipPassword;
+    let lastDecryptedPin;
     let resolveReady;
     const ready = new Promise((resolve) => { resolveReady = resolve; });
     class Window {
@@ -291,6 +315,17 @@ test('batch exports cancel safely, validate stock atomically, and handle ZIP and
     const electron = {
       app, BrowserWindow: Window, ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
       dialog: { showOpenDialog: () => openDialog() },
+      safeStorage: {
+        isEncryptionAvailable: () => encryptionAvailable,
+        getSelectedStorageBackend: () => 'keychain',
+        encryptString: (pin) => Buffer.from(`encrypted:${pin}`),
+        decryptString: (value) => {
+          const text = value.toString();
+          if (!text.startsWith('encrypted:')) throw new Error('Cannot decrypt');
+          lastDecryptedPin = text.slice('encrypted:'.length);
+          return lastDecryptedPin;
+        },
+      },
     };
     const mainPath = path.join(__dirname, 'main.cjs');
     const mainRequire = createRequire(mainPath);
@@ -307,6 +342,7 @@ test('batch exports cancel safely, validate stock atomically, and handle ZIP and
         if (id === './secure-zip.cjs') return {
           createEncryptedZip: async (...args) => {
             if (failArchive) { failArchive = false; throw new Error('Disk unavailable'); }
+            lastZipPassword = args[0].password;
             return mainRequire(id).createEncryptedZip(...args);
           },
         };
@@ -316,17 +352,43 @@ test('batch exports cancel safely, validate stock atomically, and handle ZIP and
       Date: class extends Date { constructor() { super(2026, 11, 8, 14, 56, 1); } },
     }, { filename: mainPath });
     await ready;
+    await assert.rejects(handlers.get('companies:reveal-pin')(null, company.id), /Sign in/);
+    await configureLogin(handlers);
     const exportAll = handlers.get('sales:bulk-export-zip');
     const request = {
       companyId: company.id, source: '', saleDate: '2026-12-01',
       rows: [{ category: 'EV1', quantity: 1 }, { category: 'EV1', quantity: 1 }],
-      password: '482916',
     };
+    const saveCompany = handlers.get('companies:save');
+    await assert.rejects(exportAll(null, request), /Set a ZIP PIN/);
+    await assert.rejects(saveCompany(null, { name: 'New' }), /Set a ZIP PIN/);
+    await assert.rejects(saveCompany(null, { id: company.id, name: 'Buyer', pin: '12345' }), /exactly 6 digits/);
+    await assert.rejects(saveCompany(null, { id: company.id, name: 'Buyer', pin: '12ab56' }), /exactly 6 digits/);
+    encryptionAvailable = false;
+    await assert.rejects(saveCompany(null, { id: company.id, name: 'Buyer', pin: '001234' }), /Secure PIN storage/);
+    encryptionAvailable = true;
+    await saveCompany(null, { id: company.id, name: 'Buyer', pin: '001234' });
+    assert.equal(database.listCompanies()[0].hasZipPin, true);
+    assert.equal(await handlers.get('companies:reveal-pin')(null, company.id), '001234');
+    assert.equal((await handlers.get('companies:list')(null))[0].pin, undefined);
+    await assert.rejects(handlers.get('companies:reveal-pin')(null, 9999), /Company not found/);
+    assert.notEqual(database.getCompanyZipPin(company.id), '001234');
+    await saveCompany(null, { id: company.id, name: 'Renamed', pin: '' });
+    assert.equal(database.listCompanies()[0].hasZipPin, true);
+    const otherCompany = (await saveCompany(null, { name: 'Other buyer', pin: '098765' }))
+      .find((item) => item.name === 'Other buyer');
+    assert.equal((await exportAll(null, { ...request, companyId: otherCompany.id, password: '999999' })).canceled, true);
+    assert.equal(lastDecryptedPin, '098765');
+    assert.equal((await exportAll(null, request)).canceled, true);
+    assert.equal(lastDecryptedPin, '001234');
+    database.saveCompany({ id: company.id, name: 'Buyer', encryptedZipPin: Buffer.from('unreadable').toString('base64') });
+    await assert.rejects(exportAll(null, request), /Cannot unlock this company ZIP PIN/);
+    await assert.rejects(handlers.get('companies:reveal-pin')(null, company.id), /Cannot unlock this company ZIP PIN/);
+    assert.equal(database.listSales().length, 0);
+    await saveCompany(null, { id: company.id, name: 'Buyer', pin: '482916' });
     assert.equal((await exportAll(null, request)).canceled, true);
     assert.equal((await exportAll(null, { ...request, format: 'txt-folder' })).canceled, true);
     assert.equal(database.listSales().length, 0);
-    await assert.rejects(exportAll(null, { ...request, password: '12345' }), /exactly 6 digits/);
-    await assert.rejects(exportAll(null, { ...request, password: '12ab56' }), /exactly 6 digits/);
     assert.equal(database.listSales().length, 0);
 
     let finishPicker;
@@ -350,6 +412,7 @@ test('batch exports cancel safely, validate stock atomically, and handle ZIP and
     const existing = path.join(directory, archiveBaseName);
     fs.writeFileSync(existing, 'existing file');
     const result = await exportAll(null, request);
+    assert.equal(lastZipPassword, '482916');
     assert.equal(result.canceled, false);
     assert.equal(result.results.length, 2);
     assert.equal(fs.readFileSync(existing, 'utf8'), 'existing file');
@@ -437,6 +500,7 @@ test('PDF export and sale printing use receipt pages and reject invalid output',
   const context = {
     require: (id) => {
       if (id === 'electron') return electron;
+      if (id === './local-auth.cjs') return { createLocalAuth: () => ({ login: async () => {} }) };
       if (id === 'node:fs/promises') return { writeFile: async (...args) => writes.push(args) };
       if (id === './database.cjs') return {
         createDatabase: () => ({
@@ -459,6 +523,7 @@ test('PDF export and sale printing use receipt pages and reject invalid output',
   };
   vm.runInNewContext(fs.readFileSync(mainPath, 'utf8'), context, { filename: mainPath });
   await ready;
+  await handlers.get('auth:login')(null, 'test password');
   const save = handlers.get('files:save-pdf');
   const input = {
     fileName: 'receipt.pdf', language: 'en',

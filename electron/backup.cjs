@@ -14,7 +14,7 @@ const REQUIRED_TABLES = {
   batch_sequences: ['batch_date', 'last_sequence'],
 };
 
-function validateBackup(db, current, { allowLegacyOrderTimestamp = false, allowLegacyCategories = false, allowLegacyCompanies = false } = {}) {
+function validateBackup(db, current, { allowLegacyOrderTimestamp = false, allowLegacyCategories = false, allowLegacyCompanies = false, allowLegacySaleCardIndex = false } = {}) {
   if (db.pragma('integrity_check', { simple: true }) !== 'ok') throw new Error('Backup database failed its integrity check.');
   if (db.pragma('foreign_key_check').length) throw new Error('Backup database has invalid relationships.');
   for (const [table, columns] of Object.entries(REQUIRED_TABLES)) {
@@ -50,6 +50,12 @@ function validateBackup(db, current, { allowLegacyOrderTimestamp = false, allowL
   };
   const backupSchema = schema(db);
   const currentSchema = schema(current);
+  if (allowLegacySaleCardIndex && !backupSchema.some((object) => object.type === 'index' && object.name === 'idx_sale_cards_card')) {
+    const index = currentSchema.findIndex((object) => object.type === 'index' && object.name === 'idx_sale_cards_card');
+    if (index !== -1) currentSchema.splice(index, 1);
+    const saleCards = currentSchema.find((object) => object.type === 'table' && object.name === 'sale_cards');
+    saleCards.indexes = saleCards.indexes.filter((item) => item.name !== 'idx_sale_cards_card');
+  }
   const backupOrders = backupSchema.find((object) => object.type === 'table' && object.name === 'supplier_orders');
   const currentOrders = currentSchema.find((object) => object.type === 'table' && object.name === 'supplier_orders');
   if (allowLegacyOrderTimestamp && !backupOrders.columns.some((column) => column.name === 'created_at_utc')) {
@@ -71,6 +77,11 @@ function validateBackup(db, current, { allowLegacyOrderTimestamp = false, allowL
     const currentSales = currentSchema.find((object) => object.type === 'table' && object.name === 'sales');
     currentSales.columns = currentSales.columns.filter((column) => column.name !== 'company_id');
     currentSales.foreignKeys = currentSales.foreignKeys.filter((key) => key.from !== 'company_id');
+  }
+  const backupCompanies = backupSchema.find((object) => object.type === 'table' && object.name === 'companies');
+  if (allowLegacyCompanies && backupCompanies && !backupCompanies.columns.some((column) => column.name === 'zip_pin')) {
+    const currentCompanies = currentSchema.find((object) => object.type === 'table' && object.name === 'companies');
+    currentCompanies.columns = currentCompanies.columns.filter((column) => column.name !== 'zip_pin');
   }
   if (db.pragma('user_version', { simple: true }) !== current.pragma('user_version', { simple: true }) ||
       JSON.stringify(backupSchema) !== JSON.stringify(currentSchema)) {
@@ -134,12 +145,13 @@ async function restoreBackup(database, databasePath, selectedPath, safetyDirecto
     staged = new Database(stagedPath, { fileMustExist: true });
     const currentPageSize = new Database(databasePath, { readonly: true, fileMustExist: true });
     try {
-      validateBackup(staged, currentPageSize, { allowLegacyOrderTimestamp: true, allowLegacyCategories: true, allowLegacyCompanies: true });
+      validateBackup(staged, currentPageSize, { allowLegacyOrderTimestamp: true, allowLegacyCategories: true, allowLegacyCompanies: true, allowLegacySaleCardIndex: true });
       if (!staged.pragma('table_info(supplier_orders)').some((column) => column.name === 'created_at_utc')) {
         staged.exec('ALTER TABLE supplier_orders ADD COLUMN created_at_utc TEXT');
       }
       staged.exec(CATEGORY_SCHEMA);
       migrateCompanies(staged);
+      staged.exec('CREATE INDEX IF NOT EXISTS idx_sale_cards_card ON sale_cards(card_id)');
       validateBackup(staged, currentPageSize);
       if (staged.pragma('page_size', { simple: true }) !== currentPageSize.pragma('page_size', { simple: true })) {
         throw new Error('Backup database page size is incompatible with the current database.');

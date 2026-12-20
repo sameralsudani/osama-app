@@ -23,6 +23,12 @@ This starts the Vite renderer and opens the Electron desktop window. Installing 
 
 After installing the package for your operating system, open the app from Applications on macOS or the Start menu on Windows. The packaged app does not require npm commands.
 
+On the first launch after installing or updating to a version with sign-in, set a password of at least eight characters; existing data is not deleted. Save the displayed recovery code somewhere safe outside the device and confirm that you saved it before completing setup. The code is not shown again; if you forget the password, choose **Forgot password** and enter the code to set a new password. The same code remains valid after recovery. Keep it private.
+
+The login protects access through the app only: the database and backups are not encrypted, and someone with access to local files can copy or modify them or bypass the login. Use operating-system account and disk protection. The login settings belong to this device and are not included in database backups; restoring a backup does not change the local password. On a new installation, set up a new password and recovery code before restoring data. Keep a safe copy of `login.json` from the app's local data folder separately if you need to preserve the login settings; without it, the recovery code cannot verify the account.
+
+Use **Sign out** in the top bar to return to the login screen. Confirming clears unuploaded files and unsaved changes; saved data remains.
+
 On Windows, a fresh installation starts with an empty local database. To update an existing installation, first use **Backup** and store the backup safely, close the app, then run the newer installer under the same Windows account without uninstalling the app or resetting its data. The installer and database use separate locations, so an update preserves the existing database. Updates are manual; each release must have a newer version. The installer is unsigned and Windows may display a security warning.
 
 To build packages from the project:
@@ -79,7 +85,7 @@ The **Suppliers** tab manages card suppliers, separately from the company buying
 
 ### Buyer companies
 
-Open **Companies** to search, add, or edit the companies that buy cards. They are separate from card suppliers. Choose a saved company for every new sale; add it first if the list is empty.
+Open **Companies** to search, add, or edit the companies that buy cards. They are separate from card suppliers. Choose a saved company for every new sale; add it first if the list is empty. The ZIP PIN column is masked by default; use the eye icon to show or hide it. A dash means no PIN has been set.
 
 Existing nonblank buyer names from sales are added automatically, combining names that differ only by surrounding spaces or English letter case. Renaming a company updates its linked sales and current sold-card displays without changing their history. New receipts and exports use the updated name; previously exported files do not change. Buyer companies and their links are included in backups and removed by **Reset all data**.
 
@@ -130,7 +136,9 @@ The app selects exactly that many of the oldest available cards (import time, th
 
 For several separate TXT sales, choose **Multiple TXT files**, select one buyer, then select the categories and enter a quantity for each. All categories are shown, including those with no available cards, which cannot be selected. Each selected category records one sale; all share the buyer, sale supplier, and sale date. Use a row's **Export sale** button to record and save only that sale as a regular TXT. **Export all TXT files** exports only selected categories and lets you choose between saving regular TXT files to a selected folder and creating one PIN-protected ZIP containing separate TXT files. Canceling the export choice or folder picker records nothing. If stock is insufficient for any selected category, none of the batch is recorded.
 
-The ZIP uses AES-256 encryption, but the six-digit numeric PIN is weak and can be guessed offline. Do not use this option for highly sensitive files. The app does not save the PIN, so share it with the recipient through a different channel. The recipient needs 7-Zip or WinZip to open the archive; Windows File Explorer does not support this AES-encrypted format. The TXT filenames inside the ZIP remain visible. Batch filenames use the same company, category, quantity, and local export timestamp format as individual TXT exports; duplicate names get a numbered suffix. If the archive cannot be created after sales are recorded, re-export the affected sales from **Sales & Printing**, rather than recording them again. A row exported individually follows the single-sale rule: canceling or failing to save does not undo its sale.
+Set a six-digit ZIP PIN when adding a company; edit an existing company to set or change it. Protected exports automatically use that company's saved PIN. Share the PIN with the recipient through a separate channel. The app encrypts saved PINs using the operating system and includes the encrypted values in database backups. They may not be readable after restoring on another computer or user account; edit the company and set its PIN again if needed. Secure operating-system storage must be available.
+
+The ZIP uses AES-256 encryption, but the six-digit numeric PIN is weak and can be guessed offline. Do not use this option for highly sensitive files. The recipient needs 7-Zip or WinZip to open the archive; Windows File Explorer does not support this AES-encrypted format. The TXT filenames inside the ZIP remain visible. Batch filenames use the same company, category, quantity, and local export timestamp format as individual TXT exports; duplicate names get a numbered suffix. If the archive cannot be created after sales are recorded, re-export the affected sales from **Sales & Printing**, rather than recording them again. A row exported individually follows the single-sale rule: canceling or failing to save does not undo its sale.
 
 ### Return a sold card
 

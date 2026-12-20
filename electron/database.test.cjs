@@ -114,12 +114,18 @@ test('company links survive backup and legacy backup migration rejects partial s
   const database = createDatabase(databasePath);
   try {
     database.importCards([{ serial: '12345678901', pin: '01234567890123', category: 'EV1' }]);
-    const buyer = database.saveCompany({ name: 'Buyer' });
+    const buyer = database.saveCompany({ name: 'Buyer', encryptedZipPin: 'encrypted-value' });
     database.recordSale({ cardIds: [1], companyId: buyer.id, saleDate: '2026-12-01' });
     const backupPath = await createBackup(database, directory);
     database.saveCompany({ id: buyer.id, name: 'Changed' });
     await restoreBackup(database, databasePath, backupPath, path.join(directory, 'safety'));
     assert.equal(database.getSaleCards(1).sale.company, 'Buyer');
+    assert.equal(database.getCompanyZipPin(buyer.id), 'encrypted-value');
+    const oldCompanies = new Database(backupPath);
+    oldCompanies.exec('ALTER TABLE companies DROP COLUMN zip_pin');
+    oldCompanies.close();
+    await restoreBackup(database, databasePath, backupPath, path.join(directory, 'safety'));
+    assert.equal(database.getCompanyZipPin(buyer.id), null);
     const legacy = new Database(backupPath);
     legacy.exec('ALTER TABLE sales DROP COLUMN company_id');
     legacy.close();
@@ -821,6 +827,68 @@ test('deleting an order removes only its linked cards and persists across restar
     assert.deepEqual(database.getSaleCards(sale.id).cards.map((card) => card.id), [3]);
     assert.equal(database.listSales()[0].count, 1);
     assert.throws(() => database.deleteOrder(order.id, 2), /not found/);
+  } finally {
+    database.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('existing databases index sale history by card for order deletion', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'delete-order-index-'));
+  const databasePath = path.join(directory, 'cards.sqlite');
+  let database = createDatabase(databasePath);
+  try {
+    database.importCards([{ serial: '12345678901', pin: '01234567890123', category: 'EV1' }]);
+    const order = database.listOrders()[0];
+    const sale = recordSale(database, { cardIds: [1], company: 'Buyer', saleDate: '2026-12-01' });
+    database.returnCard(1);
+    database.close();
+    const legacy = new Database(databasePath);
+    legacy.exec('DROP INDEX idx_sale_cards_card');
+    legacy.close();
+
+    database = createDatabase(databasePath);
+    assert.equal(database.getSaleCards(sale.id).cards[0].status, 'returned');
+    const connection = new Database(databasePath);
+    try {
+      connection.pragma('foreign_keys = ON');
+      const plans = [
+        connection.prepare('EXPLAIN QUERY PLAN DELETE FROM cards WHERE order_id = ?').all(order.id),
+        connection.prepare('EXPLAIN QUERY PLAN DELETE FROM sale_cards WHERE card_id IN (SELECT id FROM cards WHERE order_id = ?)').all(order.id),
+      ];
+      for (const plan of plans) {
+        assert.ok(plan.some(({ detail }) => /SEARCH sale_cards USING .*INDEX .*card_id=\?/.test(detail)), JSON.stringify(plan));
+      }
+    } finally {
+      connection.close();
+    }
+    assert.deepEqual(database.deleteOrder(order.id, 1), { deletedCards: 1 });
+    assert.deepEqual(database.getSaleCards(sale.id).cards, []);
+  } finally {
+    database.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('restoring an older backup adds the sale-card index without changing the backup', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'legacy-sale-index-'));
+  const databasePath = path.join(directory, 'cards.sqlite');
+  const database = createDatabase(databasePath);
+  try {
+    database.importCards([{ serial: '12345678901', pin: '01234567890123', category: 'EV1' }]);
+    const backupPath = await createBackup(database, directory);
+    const legacy = new Database(backupPath);
+    legacy.exec('DROP INDEX idx_sale_cards_card');
+    legacy.close();
+    database.importCards([{ serial: '12345678902', pin: '01234567890123', category: 'EV2' }]);
+    await restoreBackup(database, databasePath, backupPath, path.join(directory, 'safety'));
+    assert.equal(database.getDashboard().total, 1);
+    const original = new Database(backupPath, { readonly: true });
+    try {
+      assert.equal(original.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE name = 'idx_sale_cards_card'").get().count, 0);
+    } finally {
+      original.close();
+    }
   } finally {
     database.close();
     fs.rmSync(directory, { recursive: true, force: true });
