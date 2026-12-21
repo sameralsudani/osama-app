@@ -41,6 +41,8 @@ export default function InventoryScreen({ t, dashboard, cards, totalCards, filte
             aria-label={t.category}
           >
             <option value="">{t.allCategories}</option>
+            {Boolean(categoryFilter) && !dashboard.categories.some((item) => item.category === categoryFilter) &&
+              <option value={categoryFilter}>{getCategoryLabel(categoryFilter)}</option>}
             {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{getCategoryLabel(item.category)}</option>)}
           </SearchableSelect>
         </div>

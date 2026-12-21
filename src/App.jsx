@@ -39,6 +39,7 @@ import './App.css';
 const navigation = [
   { id: 'home', icon: FiHome },
   { id: 'inventory', icon: FiArchive },
+  { id: 'inventoryCategories', icon: FiLayers },
   { id: 'categories', icon: FiLayers },
   { id: 'companies', icon: FiBriefcase },
   { id: 'bulkSale', icon: FiShoppingBag },
@@ -78,6 +79,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
   const [cards, setCards] = useState([]);
   const [totalCards, setTotalCards] = useState(0);
   const [dashboard, setDashboard] = useState({ total: 0, available: 0, sold: 0, soldToday: 0, categories: [] });
+  const [dashboardLoaded, setDashboardLoaded] = useState(false);
   const [categories, setCategories] = useState(null);
   const [categoryLoadError, setCategoryLoadError] = useState('');
   const categoriesRequest = useRef(0);
@@ -120,6 +122,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
+  const [inventoryCategoriesView, setInventoryCategoriesView] = useState('list');
   const [salesSearch, setSalesSearch] = useState('');
   const [salesCategory, setSalesCategory] = useState('');
   const [salesCompany, setSalesCompany] = useState('');
@@ -200,7 +203,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
 
   useEffect(() => { void loadCategories(); }, [loadCategories]);
   useEffect(() => {
-    if (activePage === 'categories') void loadCategories();
+    if (activePage === 'categories' || activePage === 'inventoryCategories') void loadCategories();
   }, [activePage, loadCategories]);
 
   const saveCategory = async (category) => {
@@ -225,6 +228,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
 
   const loadData = useCallback(async () => {
     if (!window.cardApp) {
+      setDashboardLoaded(false);
       setLoading(false);
       setNotice({ type: 'error', text: t.noDesktopBridge });
       return;
@@ -247,6 +251,10 @@ function App({ initialLanguage = 'ar', onLogout }) {
         window.cardApp.listSales({ query: salesSearch, fromDate, toDate }),
       ]);
       if (requestId !== inventoryRequest.current) return;
+      if (!Array.isArray(summary?.categories) || !summary.categories.every((row) =>
+        row && typeof row.category === 'string' && Number.isSafeInteger(row.available) && row.available >= 0)) {
+        throw new Error('Invalid inventory summary.');
+      }
       if (cardReturnRange && !Array.isArray(inventory.returnMatches)) throw new Error(t.bulkReturnRestart);
       const lastOffset = Math.max(0, (Math.ceil(inventory.total / cardPageSize) - 1) * cardPageSize);
       if (cardOffset > lastOffset) {
@@ -261,12 +269,14 @@ function App({ initialLanguage = 'ar', onLogout }) {
         sold: summary.sold || 0,
         soldToday: summary.soldToday || 0,
       });
+      setDashboardLoaded(true);
       setCards(inventory.cards);
       setTotalCards(inventory.total);
       setSales(salesList);
       if (isBulkReturn) setRangeMatches(cardReturnRange ? inventory.returnMatches : null);
     } catch (error) {
       if (requestId !== inventoryRequest.current) return;
+      setDashboardLoaded(false);
       if (cardReturnRange) setRangeMatches(null);
       console.error('Unable to load card inventory', error);
       setNotice({ type: 'error', text: t.loadFailed(localizeError(error, language)) });
@@ -1186,6 +1196,23 @@ function App({ initialLanguage = 'ar', onLogout }) {
               pageOffset: cardOffset,
               pageSize: cardPageSize,
               renderIdentifier,
+            },
+            inventoryCategories: {
+              t,
+              categories,
+              dashboard,
+              loading,
+              dashboardLoaded,
+              onRetry: loadData,
+              view: inventoryCategoriesView,
+              setView: setInventoryCategoriesView,
+              onOpenCategory: (category) => {
+                setSearch('');
+                setStatusFilter('available');
+                setCategoryFilter(category);
+                setOffset(0);
+                setActivePage('inventory');
+              },
             },
             categories: {
               t,

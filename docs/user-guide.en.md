@@ -44,6 +44,8 @@ Build outputs are written to `release`.
 
 The dashboard shows total, available, and sold cards; sales for today; inventory totals by category; and recent sale files. The inventory summary lists only categories with available cards; the overall totals still include every category. The installed app version appears in the footer. Use the language button at the top of the window to switch between Arabic and English. Use the sidebar to move between Inventory, Import, Sales, and Reports.
 
+Open **Inventory by Category** in the sidebar to see the available-card count for every active category, including zero-stock categories. Deleted categories are not shown. Switch between **List view** and **Folder view**, then open a category to see its available cards in Inventory & Search. The view choice lasts until the app is restarted.
+
 ## 3. Import cards
 
 1. Open **Import Cards**.

@@ -6,6 +6,7 @@ import CompaniesScreen from '../screens/CompaniesScreen.jsx';
 import DashboardScreen from '../screens/DashboardScreen.jsx';
 import DataManagementScreen from '../screens/DataManagementScreen.jsx';
 import ImportScreen from '../screens/ImportScreen.jsx';
+import InventoryCategoriesScreen from '../screens/InventoryCategoriesScreen.jsx';
 import InventoryScreen from '../screens/InventoryScreen.jsx';
 import OrdersScreen from '../screens/OrdersScreen.jsx';
 import ReportsScreen from '../screens/ReportsScreen.jsx';
@@ -16,6 +17,7 @@ const screens = {
   home: DashboardScreen,
   dataManagement: DataManagementScreen,
   inventory: InventoryScreen,
+  inventoryCategories: InventoryCategoriesScreen,
   categories: CategoriesScreen,
   companies: CompaniesScreen,
   bulkSale: BulkSaleScreen,

@@ -700,6 +700,70 @@ button:disabled {
   direction: ltr;
 }
 
+.category-open {
+  border: 0;
+  cursor: pointer;
+}
+
+.category-open:hover {
+  text-decoration: underline;
+}
+
+.category-view-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.category-folder-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+}
+
+.category-folder {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 10px;
+  border: 1px solid #e8e4f5;
+  border-radius: 10px;
+  color: #283148;
+  background: #fbfaff;
+  text-align: center;
+  cursor: pointer;
+}
+
+.category-folder:hover {
+  border-color: #b7a7ee;
+  background: #f3efff;
+}
+
+.category-folder:focus-visible,
+.category-open:focus-visible {
+  outline: 2px solid #7054cf;
+  outline-offset: 2px;
+}
+
+.category-folder-icon {
+  width: 52px;
+  height: 52px;
+  color: #7054cf;
+}
+
+.category-folder strong {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.category-folder span {
+  color: #626d81;
+  font-size: 11px;
+}
+
 .status-pill {
   display: inline-flex;
   align-items: center;
