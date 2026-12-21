@@ -21,7 +21,9 @@ describe('OrdersScreen', () => {
   afterEach(() => vi.unstubAllGlobals());
   it('resets pagination when filters change', () => {
     const p = props();
-    render(<OrdersScreen {...p} />);
+    render(<OrdersScreen
+      {...p}
+    />);
     fireEvent.change(screen.getByPlaceholderText(t.orderSearch), { target: { value: 'ORD' } });
     chooseOption(screen.getByLabelText(t.status), t.orderStatuses.completed);
     chooseOption(screen.getByLabelText(t.supplierCompany), 'Supplier A');
@@ -34,7 +36,9 @@ describe('OrdersScreen', () => {
 
   it('restricts fulfillment to pending orders and routes row actions', () => {
     const p = props();
-    render(<OrdersScreen {...p} />);
+    render(<OrdersScreen
+      {...p}
+    />);
     const pending = screen.getByText('ORD-1').closest('tr');
     const completed = screen.getByText('ORD-2').closest('tr');
     expect(within(completed).queryByRole('button', { name: t.fulfillOrder })).toBeNull();
@@ -50,33 +54,53 @@ describe('OrdersScreen', () => {
   it('shows all rows when preparing print rather than just the current page', () => {
     const p = props();
     p.orders = Array.from({ length: 26 }, (_, index) => ({ ...orders[0], id: index + 1, orderNumber: `ORD-${index + 1}` }));
-    const { rerender } = render(<OrdersScreen {...p} />);
+    const { rerender } = render(<OrdersScreen
+      {...p}
+    />);
     expect(screen.queryByText('ORD-26')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: t.nextPage }));
     expect(p.pagination.setOrderOffset).toHaveBeenCalledWith(25);
-    rerender(<OrdersScreen {...p} preparingPrint />);
+    rerender(<OrdersScreen
+      {...p}
+      preparingPrint
+    />);
     expect(screen.getByText('ORD-26')).toBeTruthy();
   });
 
   it('returns the orders list to the top when paging or filtering', () => {
     const p = props();
-    const { container, rerender } = render(<OrdersScreen {...p} />);
+    const { container, rerender } = render(<OrdersScreen
+      {...p}
+    />);
     const scroll = container.querySelector('.orders-table-scroll');
     scroll.scrollTop = 300;
     p.pagination.orderPageOffset = 25;
-    rerender(<OrdersScreen {...p} />);
+    rerender(<OrdersScreen
+      {...p}
+    />);
     expect(scroll.scrollTop).toBe(0);
     scroll.scrollTop = 300;
     p.filters.orderSearch = 'ORD';
-    rerender(<OrdersScreen {...p} />);
+    rerender(<OrdersScreen
+      {...p}
+    />);
     expect(scroll.scrollTop).toBe(0);
   });
 
   it('numbers order preview cards across pages and restarts after search', async () => {
     const getOrderCards = vi.fn().mockResolvedValue({ cards: [cards[0]], total: 26 });
     vi.stubGlobal('cardApp', { getOrderCards });
-    render(<OrderPreview order={orders[0]} language="en" t={t} direction="ltr" pageSize={25}
-      setPageSize={vi.fn()} onClose={vi.fn()} onCardDeleted={vi.fn()} renderIdentifier={renderIdentifier} />);
+    render(<OrderPreview
+      order={orders[0]}
+      language="en"
+      t={t}
+      direction="ltr"
+      pageSize={25}
+      setPageSize={vi.fn()}
+      onClose={vi.fn()}
+      onCardDeleted={vi.fn()}
+      renderIdentifier={renderIdentifier}
+    />);
     const first = await screen.findByText('CARD-1');
     expect(within(first.closest('tr')).getAllByRole('cell')[0].textContent).toBe('1');
     fireEvent.click(screen.getByRole('button', { name: t.nextPage }));

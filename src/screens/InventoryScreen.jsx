@@ -15,17 +15,31 @@ export default function InventoryScreen({ t, dashboard, cards, totalCards, filte
   }, [pageOffset, pageSize, search, statusFilter, categoryFilter]);
   return (
     <>
-      <PageIntro title={t.inventoryTitle} description={t.inventoryDescription} eyebrow={t.pageEyebrow} />
+      <PageIntro
+        title={t.inventoryTitle}
+        description={t.inventoryDescription}
+        eyebrow={t.pageEyebrow}
+      />
       <section className="panel inventory-panel inventory-list-panel">
         <div className="filter-row">
           <label className="search-field inventory-search">
             <FiSearch />
             <input value={search} onChange={(event) => { setSearch(event.target.value); setOffset(0); }} placeholder={t.searchCard} />
           </label>
-          <SearchableSelect t={t} value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setOffset(0); }} aria-label={t.status}>
+          <SearchableSelect
+            t={t}
+            value={statusFilter}
+            onChange={(event) => { setStatusFilter(event.target.value); setOffset(0); }}
+            aria-label={t.status}
+          >
             <option value="">{t.allStatuses}</option><option value="available">{t.available}</option><option value="sold">{t.sold}</option>
           </SearchableSelect>
-          <SearchableSelect t={t} value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setOffset(0); }} aria-label={t.category}>
+          <SearchableSelect
+            t={t}
+            value={categoryFilter}
+            onChange={(event) => { setCategoryFilter(event.target.value); setOffset(0); }}
+            aria-label={t.category}
+          >
             <option value="">{t.allCategories}</option>
             {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{getCategoryLabel(item.category)}</option>)}
           </SearchableSelect>
@@ -46,7 +60,16 @@ export default function InventoryScreen({ t, dashboard, cards, totalCards, filte
         )}
         {pagination}
         <div className="inventory-card-area" ref={cardArea}>
-          <CardTable rows={cards} offset={pageOffset} selectable selection={selectedIds} setSelection={setSelectedIds} onReturn={setReturningCard} renderIdentifier={renderIdentifier} t={t} />
+          <CardTable
+            rows={cards}
+            offset={pageOffset}
+            selectable
+            selection={selectedIds}
+            setSelection={setSelectedIds}
+            onReturn={setReturningCard}
+            renderIdentifier={renderIdentifier}
+            t={t}
+          />
         </div>
         {pagination}
       </section>

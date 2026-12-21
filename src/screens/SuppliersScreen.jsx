@@ -11,11 +11,20 @@ export default function SuppliersScreen({ t, direction, matchingSuppliers, filte
     : matchingSuppliers.slice(supplierPageOffset, supplierPageOffset + supplierPageSize);
   return (
     <>
-      <PageIntro title={t.suppliersTitle} description={t.suppliersDescription} eyebrow={t.pageEyebrow} />
+      <PageIntro
+        title={t.suppliersTitle}
+        description={t.suppliersDescription}
+        eyebrow={t.pageEyebrow}
+      />
       <section className="panel">
         <div className="filter-row">
           <label className="search-field inventory-search"><FiSearch /><input placeholder={t.supplierSearch} value={supplierSearch} onChange={(event) => { setSupplierSearch(event.target.value); setSupplierOffset(0); }} /></label>
-          <SearchableSelect t={t} aria-label={t.status} value={supplierStatus} onChange={(event) => { setSupplierStatus(event.target.value); setSupplierOffset(0); }}>
+          <SearchableSelect
+            t={t}
+            aria-label={t.status}
+            value={supplierStatus}
+            onChange={(event) => { setSupplierStatus(event.target.value); setSupplierOffset(0); }}
+          >
             <option value="">{t.allStatuses}</option><option value="active">{t.supplierActive}</option><option value="inactive">{t.supplierInactive}</option>
           </SearchableSelect>
           <button className="button button-primary" disabled={savingSupplier} onClick={() => openSupplierForm()}>{t.addSupplier}</button>
@@ -44,7 +53,17 @@ export default function SuppliersScreen({ t, direction, matchingSuppliers, filte
             </tbody>
           </table>
         </div>
-        <ListPagination total={matchingSuppliers.length} offset={supplierPageOffset} size={supplierPageSize} setPageOffset={setSupplierOffset} setSize={setSupplierPageSize} label={t.suppliersPagination} sizeLabel={t.suppliersPerPage} t={t} direction={direction} />
+        <ListPagination
+          total={matchingSuppliers.length}
+          offset={supplierPageOffset}
+          size={supplierPageSize}
+          setPageOffset={setSupplierOffset}
+          setSize={setSupplierPageSize}
+          label={t.suppliersPagination}
+          sizeLabel={t.suppliersPerPage}
+          t={t}
+          direction={direction}
+        />
       </section>
     </>
   );

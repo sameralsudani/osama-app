@@ -50,10 +50,18 @@ export default function SearchableSelect({ children, value, onChange, disabled, 
     <span {...getRootProps({ className: 'searchable-select' })} ref={setAnchorEl}>
       <input {...inputProps} {...props} required={required} autoFocus={autoFocus}
         aria-invalid={unselectedSearch || undefined} title={unselectedSearch ? t.autocompleteChoose : undefined} />
-      <FiChevronDown className="searchable-select-arrow" aria-hidden="true" />
-      <Popper open={popupOpen && Boolean(anchorEl)} anchorEl={anchorEl} placement="bottom-start"
-        className="searchable-select-popper" style={{ width: anchorEl?.clientWidth }}
-        dir={anchorEl?.closest('[dir]')?.getAttribute('dir') || 'ltr'}>
+      <FiChevronDown
+        className="searchable-select-arrow"
+        aria-hidden="true"
+      />
+      <Popper
+        open={popupOpen && Boolean(anchorEl)}
+        anchorEl={anchorEl}
+        placement="bottom-start"
+        className="searchable-select-popper"
+        style={{ width: anchorEl?.clientWidth }}
+        dir={anchorEl?.closest('[dir]')?.getAttribute('dir') || 'ltr'}
+      >
         {groupedOptions.length ? (
           <ul {...getListboxProps()} className="searchable-select-options">
             {groupedOptions.map((option, index) => (

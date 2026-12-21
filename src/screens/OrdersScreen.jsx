@@ -14,15 +14,29 @@ export default function OrdersScreen({ t, direction, orders, suppliers, filters,
   }, [orderPageOffset, orderPageSize, orderSearch, orderStatus, orderSupplier]);
   return (
     <>
-      <PageIntro title={t.ordersTitle} description={t.ordersDescription} eyebrow={t.pageEyebrow} />
+      <PageIntro
+        title={t.ordersTitle}
+        description={t.ordersDescription}
+        eyebrow={t.pageEyebrow}
+      />
       <section className="panel orders-panel">
         <div className="filter-row">
           <label className="search-field inventory-search"><FiSearch /><input value={orderSearch} onChange={(event) => { setOrderSearch(event.target.value); setOrderOffset(0); }} placeholder={t.orderSearch} /></label>
-          <SearchableSelect t={t} aria-label={t.status} value={orderStatus} onChange={(event) => { setOrderStatus(event.target.value); setOrderOffset(0); }}>
+          <SearchableSelect
+            t={t}
+            aria-label={t.status}
+            value={orderStatus}
+            onChange={(event) => { setOrderStatus(event.target.value); setOrderOffset(0); }}
+          >
             <option value="">{t.allStatuses}</option>
             {['pending', 'completed', 'cancelled'].map((status) => <option key={status} value={status}>{t.orderStatuses[status]}</option>)}
           </SearchableSelect>
-          <SearchableSelect t={t} aria-label={t.supplierCompany} value={orderSupplier} onChange={(event) => { setOrderSupplier(event.target.value); setOrderOffset(0); }}>
+          <SearchableSelect
+            t={t}
+            aria-label={t.supplierCompany}
+            value={orderSupplier}
+            onChange={(event) => { setOrderSupplier(event.target.value); setOrderOffset(0); }}
+          >
             <option value="">{t.allSuppliers}</option>
             {suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}{supplier.active ? '' : ` (${t.supplierInactive})`}</option>)}
           </SearchableSelect>
@@ -54,7 +68,17 @@ export default function OrdersScreen({ t, direction, orders, suppliers, filters,
             </tbody>
           </table>
         </div>
-        <ListPagination total={orders.length} offset={orderPageOffset} size={orderPageSize} setPageOffset={setOrderOffset} setSize={setOrderPageSize} label={t.ordersPagination} sizeLabel={t.ordersPerPage} t={t} direction={direction} />
+        <ListPagination
+          total={orders.length}
+          offset={orderPageOffset}
+          size={orderPageSize}
+          setPageOffset={setOrderOffset}
+          setSize={setOrderPageSize}
+          label={t.ordersPagination}
+          sizeLabel={t.ordersPerPage}
+          t={t}
+          direction={direction}
+        />
       </section>
     </>
   );

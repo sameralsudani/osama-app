@@ -11,7 +11,10 @@ export default function ImportQueue({ queue, t, language, renderIdentifier }) {
     !completedImports.has(row.category) && row.cards.some((card) => !card.expiresOn));
   return (
     <section className="panel import-queue-panel">
-      <SectionHeading title={t.uploadQueueTitle} subtitle={t.uploadQueueDescription} />
+      <SectionHeading
+        title={t.uploadQueueTitle}
+        subtitle={t.uploadQueueDescription}
+      />
       <div className="import-queue-actions">
         <button type="button" className="button button-primary"
           disabled={!importOrders.length || loadingImportFiles || uploadingImports}

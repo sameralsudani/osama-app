@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../App.jsx';
 import { messages } from '../i18n.js';
@@ -8,7 +8,8 @@ import { cards, categories, chooseOption, dashboard, renderIdentifier, sales, t 
 function props() {
   return {
     t, direction: 'ltr', sales, renderIdentifier,
-    filters: { salesSearch: '', fromDate: '', toDate: '', setSalesSearch: vi.fn(), setFromDate: vi.fn(), setToDate: vi.fn() },
+    filters: { salesSearch: '', salesCategory: '', salesCompany: '', fromDate: '', toDate: '',
+      setSalesSearch: vi.fn(), setSalesCategory: vi.fn(), setSalesCompany: vi.fn(), setFromDate: vi.fn(), setToDate: vi.fn() },
     pagination: {
       salesPageOffset: 0, salesPageSize: 25, setSalesOffset: vi.fn(), setSalesPageSize: vi.fn(),
       saleCardsPageOffset: 0, saleCardsPageSize: 25, setSaleCardsOffset: vi.fn(), setSaleCardsPageSize: vi.fn(),
@@ -29,7 +30,9 @@ describe('SalesScreen', () => {
 
   it('opens sale details and routes category-specific export and print actions', () => {
     const p = props();
-    render(<SalesScreen {...p} />);
+    render(<SalesScreen
+      {...p}
+    />);
     const dialog = screen.getByRole('dialog', { name: /Buyer A.*PRINT-1/ });
     expect(dialog.getAttribute('aria-modal')).toBe('true');
     expect(within(dialog).getByText(cards[0].serial)).toBeTruthy();
@@ -50,7 +53,9 @@ describe('SalesScreen', () => {
   it('shows the selected sale buyer separately from the supplier on screen and in the printed list', () => {
     const p = props();
     p.details.visibleSaleCards = [{ ...cards[0], status: 'returned', company: 'Another buyer' }];
-    const { container, rerender } = render(<SalesScreen {...p} />);
+    const { container, rerender } = render(<SalesScreen
+      {...p}
+    />);
     const table = container.querySelector('.sale-detail-list table');
     expect(within(table).getByRole('columnheader', { name: t.company })).toBeTruthy();
     expect(within(table).getByRole('columnheader', { name: t.supplierCompany })).toBeTruthy();
@@ -59,11 +64,16 @@ describe('SalesScreen', () => {
     expect(within(row).getByText('Supplier A')).toBeTruthy();
     expect(within(row).queryByText('Another buyer')).toBeNull();
     p.details.selectedSaleRecord = sales[1];
-    rerender(<SalesScreen {...p} preparingPrint />);
+    rerender(<SalesScreen
+      {...p}
+      preparingPrint
+    />);
     expect(within(container.querySelector('.sale-detail-list table')).getByText('Buyer B')).toBeTruthy();
     expect(within(container.querySelector('.sale-detail-panel .print-only table')).getByText('Buyer B')).toBeTruthy();
     p.details.visibleSaleCards = [];
-    rerender(<SalesScreen {...p} />);
+    rerender(<SalesScreen
+      {...p}
+    />);
     expect(within(container.querySelector('.sale-detail-list table')).getByText(t.noMatchingCards).getAttribute('colspan')).toBe('10');
   });
 
@@ -71,14 +81,18 @@ describe('SalesScreen', () => {
     const p = props();
     p.details.selectedSale = null;
     p.details.selectedSaleRecord = null;
-    const { rerender } = render(<SalesScreen {...p} />);
+    const { rerender } = render(<SalesScreen
+      {...p}
+    />);
     expect(screen.queryByRole('dialog')).toBeNull();
     const trigger = within(screen.getByText('PRINT-1').closest('tr')).getByRole('button', { name: t.viewDetails });
     fireEvent.click(trigger);
     expect(p.openSaleDetails).toHaveBeenCalledWith(1);
     p.details.selectedSale = 1;
     p.details.selectedSaleRecord = sales[0];
-    rerender(<SalesScreen {...p} />);
+    rerender(<SalesScreen
+      {...p}
+    />);
     const dialog = screen.getByRole('dialog');
     const close = within(dialog).getByRole('button', { name: t.close });
     expect(document.activeElement).toBe(close);
@@ -93,7 +107,9 @@ describe('SalesScreen', () => {
 
   it('closes on backdrop click without closing when clicking inside', () => {
     const p = props();
-    render(<SalesScreen {...p} />);
+    render(<SalesScreen
+      {...p}
+    />);
     const dialog = screen.getByRole('dialog');
     fireEvent.mouseDown(dialog);
     expect(p.details.setSelectedSale).not.toHaveBeenCalled();
@@ -104,7 +120,9 @@ describe('SalesScreen', () => {
   it('disables exports when there are no visible sale cards', () => {
     const p = props();
     p.details.visibleSaleCards = [];
-    render(<SalesScreen {...p} />);
+    render(<SalesScreen
+      {...p}
+    />);
     expect(screen.getByRole('button', { name: `${t.export} CSV` }).disabled).toBe(true);
     expect(screen.getByRole('button', { name: t.printCards }).disabled).toBe(true);
   });
@@ -112,7 +130,9 @@ describe('SalesScreen', () => {
   it('forwards search and date filters and prints all cards for a single category', () => {
     const p = props();
     p.details.saleCategories = ['EV1'];
-    render(<SalesScreen {...p} />);
+    render(<SalesScreen
+      {...p}
+    />);
     fireEvent.change(screen.getByPlaceholderText(t.salesSearch), { target: { value: 'Buyer A' } });
     fireEvent.change(screen.getByLabelText(t.from), { target: { value: '2025-01-01' } });
     fireEvent.change(screen.getByLabelText(t.to), { target: { value: '2025-01-31' } });
@@ -123,31 +143,105 @@ describe('SalesScreen', () => {
     expect(p.printSaleCards).toHaveBeenCalledWith(sales[0], undefined);
   });
 
+  it('offers categories and buyer companies, including historical categories, as independent filters', () => {
+    const p = props();
+    p.details.selectedSaleRecord = null;
+    p.categories = [{ code: 'EV1', label: 'Custom 1000', deleted: true }];
+    p.companies = [{ id: 1, name: 'Renamed buyer' }, { id: 2, name: 'Buyer B' }];
+    p.salesOptions = [{ ...sales[0], companyId: 1, categories: ['EV1', 'LEGACY'] }];
+    render(<SalesScreen
+      {...p}
+    />);
+    fireEvent.focus(screen.getByLabelText(t.category));
+    expect(screen.getByRole('option', { name: 'Custom 1000' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('option', { name: 'LEGACY' }));
+    chooseOption(screen.getByLabelText(t.company), 'Renamed buyer');
+    expect(p.filters.setSalesCategory).toHaveBeenCalledWith('LEGACY');
+    expect(p.filters.setSalesCompany).toHaveBeenCalledWith('1');
+  });
+
+  it('combines company and category filters without changing reports or sale totals', async () => {
+    const ar = messages.ar;
+    const manySales = Array.from({ length: 26 }, (_, index) => ({
+      id: index + 1, fileNumber: `FILE-${index + 1}`, company: 'Buyer A', companyId: 1,
+      source: '', saleDate: '2025-01-01', count: 2, categories: ['EV1'], exportFormat: 'txt',
+    }));
+    manySales.push(
+      { id: 27, fileNumber: 'MIXED', company: 'Buyer A', companyId: 1, source: '', saleDate: '2025-01-01', count: 5, categories: ['EV1', 'EV2'], exportFormat: 'txt' },
+      { id: 28, fileNumber: 'OTHER', company: 'Buyer B', companyId: 2, source: '', saleDate: '2025-01-01', count: 3, categories: ['EV2'], exportFormat: 'txt' },
+    );
+    vi.stubGlobal('cardApp', {
+      getDashboard: vi.fn().mockResolvedValue(dashboard),
+      listCards: vi.fn().mockResolvedValue({ cards: [], total: 0 }),
+      listSales: vi.fn().mockResolvedValue(manySales),
+      listCategories: vi.fn().mockResolvedValue(categories),
+      listCompanies: vi.fn().mockResolvedValue([{ id: 1, name: 'Buyer A', saleCount: 27 }, { id: 2, name: 'Buyer B', saleCount: 1 }]),
+      getVersion: vi.fn().mockResolvedValue('1.0.0'),
+      getAutomaticBackupStatus: vi.fn().mockResolvedValue(null),
+      onAutomaticBackupStatus: vi.fn().mockReturnValue(() => {}),
+    });
+    const { container } = render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: ar.navSales }));
+    await screen.findByText('FILE-1');
+    fireEvent.click(screen.getByRole('button', { name: ar.nextPage }));
+    expect(screen.getByText('FILE-26')).toBeTruthy();
+    chooseOption(screen.getByLabelText(ar.category), '2000IQD');
+    expect(screen.getByText('MIXED')).toBeTruthy();
+    expect(screen.getByText('OTHER')).toBeTruthy();
+    expect(screen.queryByText('FILE-1')).toBeNull();
+    chooseOption(screen.getByLabelText(ar.company), 'Buyer A');
+    expect(screen.getByText('MIXED')).toBeTruthy();
+    expect(screen.queryByText('OTHER')).toBeNull();
+    expect(within(screen.getByText('MIXED').closest('tr')).getByText('5')).toBeTruthy();
+    fireEvent(window, new Event('beforeprint'));
+    expect(within(container.querySelector('.sales-panel .print-only')).getByText('MIXED')).toBeTruthy();
+    expect(within(container.querySelector('.sales-panel .print-only')).queryByText('OTHER')).toBeNull();
+    fireEvent(window, new Event('afterprint'));
+    chooseOption(screen.getByLabelText(ar.category), ar.allCategories);
+    await waitFor(() => expect(screen.getByText('FILE-1')).toBeTruthy());
+    expect(screen.queryByText('OTHER')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: ar.navReports }));
+    expect(screen.getByText('Buyer B')).toBeTruthy();
+    expect(screen.getByText('28')).toBeTruthy();
+  });
+
   it('returns the sales list to the top when paging or filtering', () => {
     const p = props();
-    const { container, rerender } = render(<SalesScreen {...p} />);
+    const { container, rerender } = render(<SalesScreen
+      {...p}
+    />);
     const scroll = container.querySelector('.sales-table-scroll');
     scroll.scrollTop = 300;
     p.pagination.salesPageOffset = 25;
-    rerender(<SalesScreen {...p} />);
+    rerender(<SalesScreen
+      {...p}
+    />);
     expect(scroll.scrollTop).toBe(0);
     scroll.scrollTop = 300;
     p.filters.salesSearch = 'Buyer';
-    rerender(<SalesScreen {...p} />);
+    rerender(<SalesScreen
+      {...p}
+    />);
     expect(scroll.scrollTop).toBe(0);
   });
 
   it('returns the sale cards to the top when paging or changing category', () => {
     const p = props();
-    const { container, rerender } = render(<SalesScreen {...p} />);
+    const { container, rerender } = render(<SalesScreen
+      {...p}
+    />);
     const scroll = container.querySelector('.sale-detail-list .table-scroll');
     scroll.scrollTop = 300;
     p.pagination.saleCardsPageOffset = 25;
-    rerender(<SalesScreen {...p} />);
+    rerender(<SalesScreen
+      {...p}
+    />);
     expect(scroll.scrollTop).toBe(0);
     scroll.scrollTop = 300;
     p.details.saleCategory = 'EV2';
-    rerender(<SalesScreen {...p} />);
+    rerender(<SalesScreen
+      {...p}
+    />);
     expect(scroll.scrollTop).toBe(0);
   });
 
@@ -155,15 +249,22 @@ describe('SalesScreen', () => {
     const p = props();
     p.sales = Array.from({ length: 26 }, (_, index) => ({ ...sales[0], id: index + 1, fileNumber: `FILE-${index + 1}` }));
     p.details.visibleSaleCards = Array.from({ length: 26 }, (_, index) => ({ ...cards[0], id: index + 1, cardId: `ID-${index + 1}` }));
-    const { rerender } = render(<SalesScreen {...p} />);
+    const { rerender } = render(<SalesScreen
+      {...p}
+    />);
     expect(screen.queryByText('FILE-26')).toBeNull();
     expect(screen.queryByText('ID-26')).toBeNull();
     p.pagination.salesPageOffset = 25;
     p.pagination.saleCardsPageOffset = 25;
-    rerender(<SalesScreen {...p} />);
+    rerender(<SalesScreen
+      {...p}
+    />);
     expect(within(screen.getByText('FILE-26').closest('tr')).getAllByRole('cell')[0].textContent).toBe('26');
     expect(within(screen.getByText('ID-26').closest('tr')).getAllByRole('cell')[0].textContent).toBe('26');
-    rerender(<SalesScreen {...p} preparingPrint />);
+    rerender(<SalesScreen
+      {...p}
+      preparingPrint
+    />);
     const printSale = document.querySelector('.sales-panel .print-only');
     const printCards = document.querySelector('.sale-detail-panel .print-only');
     expect(within(within(printSale).getByText('FILE-1').closest('tr')).getAllByRole('cell')[0].textContent).toBe('1');

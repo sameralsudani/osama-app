@@ -112,9 +112,17 @@ export default function OrderPreview({ order, language, t, direction, pageSize, 
             )}
           </div>
           <footer className="order-preview-footer">
-            {cards && <ListPagination total={cards.total} offset={offset} size={pageSize}
-              setPageOffset={setOffset} setSize={setPageSize} label={t.orderCardsPagination}
-              sizeLabel={t.rowsPerPage} t={t} direction={direction} />}
+            {cards && <ListPagination
+              total={cards.total}
+              offset={offset}
+              size={pageSize}
+              setPageOffset={setOffset}
+              setSize={setPageSize}
+              label={t.orderCardsPagination}
+              sizeLabel={t.rowsPerPage}
+              t={t}
+              direction={direction}
+            />}
             <div className="modal-actions"><button type="button" className="button button-outline" onClick={onClose}>{t.close}</button></div>
           </footer>
         </section>

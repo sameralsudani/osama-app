@@ -21,23 +21,18 @@ import masalLogo from './assets/masal-logo.png';
 import { getNextLanguage, localizeError, messages } from './i18n.js';
 import { withMissingExpirationDate } from './import-queue.js';
 import { cardExportRows, filePart, formatCardTxt, getCategoryLabel, hasSingleCardCategory, parseUploadedSheet, parseUploadedTextFile, pdfFileName, setCategoryRegistry, today, txtFileName } from './utils.js';
-import BulkReturnScreen from './screens/BulkReturnScreen.jsx';
-import BulkSaleScreen from './screens/BulkSaleScreen.jsx';
+import BulkReturnDialog from './components/BulkReturnDialog.jsx';
 import CopyableIdentifier from './components/CopyableIdentifier.jsx';
-import CompanySelect from './components/CompanySelect.jsx';
-import CategoriesScreen from './screens/CategoriesScreen.jsx';
-import CompaniesScreen from './screens/CompaniesScreen.jsx';
-import DashboardScreen from './screens/DashboardScreen.jsx';
-import DataManagementScreen from './screens/DataManagementScreen.jsx';
 import ImportDialogs from './components/ImportDialogs.jsx';
-import ImportScreen from './screens/ImportScreen.jsx';
 import InventoryPagination from './components/InventoryPagination.jsx';
-import InventoryScreen from './screens/InventoryScreen.jsx';
+import LogoutDialog from './components/LogoutDialog.jsx';
+import OrderActionDialog from './components/OrderActionDialog.jsx';
 import OrderPreview from './components/OrderPreview.jsx';
-import OrdersScreen from './screens/OrdersScreen.jsx';
-import ReportsScreen from './screens/ReportsScreen.jsx';
-import SalesScreen from './screens/SalesScreen.jsx';
-import SuppliersScreen from './screens/SuppliersScreen.jsx';
+import PageContent from './components/PageContent.jsx';
+import ReturnCardDialog from './components/ReturnCardDialog.jsx';
+import SaleDialog from './components/SaleDialog.jsx';
+import SupplierFormDialog from './components/SupplierFormDialog.jsx';
+import SupplierToggleDialog from './components/SupplierToggleDialog.jsx';
 import useImportQueue from './components/useImportQueue.js';
 import './App.css';
 
@@ -126,6 +121,8 @@ function App({ initialLanguage = 'ar', onLogout }) {
   const [statusFilter, setStatusFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [salesSearch, setSalesSearch] = useState('');
+  const [salesCategory, setSalesCategory] = useState('');
+  const [salesCompany, setSalesCompany] = useState('');
   const [salesOffset, setSalesOffset] = useState(0);
   const [salesPageSize, setSalesPageSize] = useState(25);
   const [saleCardsOffset, setSaleCardsOffset] = useState(0);
@@ -301,7 +298,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
   }, [language, t]);
 
   useEffect(() => {
-    if (window.cardApp && ['companies', 'bulkSale', 'inventory'].includes(activePage)) void loadCompanies();
+    if (window.cardApp && ['companies', 'bulkSale', 'inventory', 'sales'].includes(activePage)) void loadCompanies();
   }, [activePage, loadCompanies]);
 
   const saveCompany = async (company) => {
@@ -375,7 +372,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
 
   useEffect(() => {
     setSalesOffset(0);
-  }, [salesSearch, fromDate, toDate]);
+  }, [salesSearch, salesCategory, salesCompany, fromDate, toDate]);
 
   useEffect(() => {
     setOrderOffset(orderPageOffset);
@@ -452,7 +449,11 @@ function App({ initialLanguage = 'ar', onLogout }) {
   const visibleSaleCards = saleCategories.length > 1
     ? (saleCategory ? saleCards.filter((card) => card.category === saleCategory) : [])
     : saleCards;
-  const salesPageOffset = Math.min(salesOffset, Math.max(0, Math.ceil(sales.length / salesPageSize) - 1) * salesPageSize);
+  const filteredSales = useMemo(() => sales.filter((sale) =>
+    (!salesCompany || String(sale.companyId) === salesCompany) &&
+    (!salesCategory || sale.categories?.includes(salesCategory))),
+  [sales, salesCategory, salesCompany]);
+  const salesPageOffset = Math.min(salesOffset, Math.max(0, Math.ceil(filteredSales.length / salesPageSize) - 1) * salesPageSize);
   const saleCardsPageOffset = Math.min(saleCardsOffset, Math.max(0, Math.ceil(visibleSaleCards.length / saleCardsPageSize) - 1) * saleCardsPageSize);
 
   const flash = (type, text) => setNotice({ type, text });
@@ -471,7 +472,14 @@ function App({ initialLanguage = 'ar', onLogout }) {
   };
 
   const renderIdentifier = (value, label, className = '') => value ? (
-    <CopyableIdentifier key={value} value={value} label={label} className={className} t={t} onCopy={copyIdentifier} />
+    <CopyableIdentifier
+      key={value}
+      value={value}
+      label={label}
+      className={className}
+      t={t}
+      onCopy={copyIdentifier}
+    />
   ) : '—';
 
   const backupDatabase = async () => {
@@ -1019,12 +1027,21 @@ function App({ initialLanguage = 'ar', onLogout }) {
     else setOffset(value);
   };
 
-  const inventoryPagination = <InventoryPagination t={t} direction={direction} total={totalCards} offset={cardOffset}
-    pageSize={cardPageSize} disabled={loading || savingBulkReturn} onOffsetChange={changeCardOffset}
-    onPageSizeChange={(value) => {
-      if (isBulkReturn) setReturnFilters((current) => ({ ...current, pageSize: value, offset: 0 }));
-      else { setPageSize(value); setOffset(0); }
-    }} />;
+  const inventoryPagination = (
+    <InventoryPagination
+      t={t}
+      direction={direction}
+      total={totalCards}
+      offset={cardOffset}
+      pageSize={cardPageSize}
+      disabled={loading || savingBulkReturn}
+      onOffsetChange={changeCardOffset}
+      onPageSizeChange={(value) => {
+        if (isBulkReturn) setReturnFilters((current) => ({ ...current, pageSize: value, offset: 0 }));
+        else { setPageSize(value); setOffset(0); }
+      }}
+    />
+  );
 
   const updateReturnRangeForm = (changes) => {
     setReturnRangeForm((current) => ({ ...current, ...changes }));
@@ -1111,69 +1128,254 @@ function App({ initialLanguage = 'ar', onLogout }) {
           </div>
         </header>
 
-        <div className={`page-content${activePage === 'inventory' || isBulkReturn ? ' inventory-page' : ''}${activePage === 'inventory' || (isBulkReturn && (!rangeReturnMode || (cardReturnRange && rangeMatches !== null))) ? ' inventory-list-page' : ''}${activePage === 'orders' ? ' orders-page' : ''}${activePage === 'sales' ? ' sales-page' : ''}`}>
-          {automaticBackup && <div className={`notice automatic-backup-notice ${automaticBackup.error || automaticBackup.restartRequired ? 'error' : automaticBackup.directory ? 'success' : 'warning'}`} role="status">
-            <span>{automaticBackup.restartRequired ? t.backupRestart
-              : automaticBackup.error ? t.automaticBackupFailed(automaticBackup.error)
-              : automaticBackup.running ? t.automaticBackupRunning
-              : automaticBackup.lastBackupAt ? t.automaticBackupLast(automaticBackup.lastBackupPath, new Date(automaticBackup.lastBackupAt).toLocaleString(language === 'ar' ? 'ar' : 'en'))
-              : automaticBackup.directory ? t.automaticBackupPending : t.automaticBackupReminder}</span>
-            {!automaticBackup.restartRequired && <button type="button" disabled={configuringBackup || backingUp || restoring || resetting || automaticBackup.running} onClick={configureAutomaticBackup}>
-              {automaticBackup.directory ? t.automaticBackupChangeFolder : t.automaticBackupChooseFolder}
-            </button>}
-          </div>}
-          {notice && !(activePage === 'sales' && selectedSaleRecord) && <div className={`notice ${notice.type}`} role="status"><span>{notice.text}</span><button onClick={() => setNotice(null)} aria-label={t.closeNotice}><FiX /></button></div>}
-          {loading && <div className="loading-bar" aria-label={t.loading} />}
-          {activePage === 'home' && <DashboardScreen t={t} dashboard={dashboard} sales={sales}
-            onOpenSale={(id) => { setActivePage('sales'); openSaleDetails(id); }} />}
-          {activePage === 'dataManagement' && <DataManagementScreen t={t}
-            disabled={backingUp || restoring || resetting || configuringBackup || automaticBackup?.running}
-            backingUp={backingUp} restoring={restoring} resetting={resetting}
-            onBackup={backupDatabase} onRestore={restoreDatabase} onReset={resetDatabase} />}
-          {activePage === 'inventory' && <InventoryScreen t={t} dashboard={dashboard} cards={cards} totalCards={totalCards}
-            filters={{ search, setSearch, statusFilter, setStatusFilter, categoryFilter, setCategoryFilter, setOffset }}
-            selection={{ selectedIds, setSelectedIds, setSaleDialogOpen, exportSelectedCards, printingSale, setReturningCard }}
-            pagination={inventoryPagination} pageOffset={cardOffset} pageSize={cardPageSize} renderIdentifier={renderIdentifier} />}
-          {activePage === 'categories' && <CategoriesScreen t={t} language={language} categories={categories}
-            onSave={saveCategory} onSetDeleted={setCategoryDeleted} />}
-          {activePage === 'companies' && <CompaniesScreen t={t} language={language} companies={companies}
-            loading={loadingCompanies} onSave={saveCompany} onRevealPin={revealCompanyPin} onRetry={loadCompanies} />}
-          {activePage === 'bulkSale' && <BulkSaleScreen t={t} direction={direction} dashboard={dashboard} categories={categories} companies={companies} form={bulkSaleForm} setForm={setBulkSaleForm}
-            onSubmit={submitBulkSale} onManageCompanies={() => setActivePage('companies')} saving={savingBulkSale} loading={loading || loadingCompanies}
-            rows={bulkSaleRows} setRows={setBulkSaleRows}
-            onExportRow={exportBulkRow} onExportAll={exportAllBulkRows} />}
-          {isBulkReturn && <BulkReturnScreen t={t} dashboard={dashboard} cards={cards} loading={loading} savingBulkReturn={savingBulkReturn}
-            state={{ returnMethod, returnPrintId, returnSingleIdentifier, returnRangeForm, returnFilters, rangeReturnMode, cardReturnRange, rangeMatches, returnIds }}
-            actions={{ setReturnMethod, setReturnSingleIdentifier, setRangeMatches, setReturnFilters, previewReturnRange, setReturnPrintId,
-              updateReturnRangeForm, setPendingRangeReturn, setBulkReturnOpen, setReturnIds }}
-            pagination={inventoryPagination} renderIdentifier={renderIdentifier} />}
-          {activePage === 'import' && <ImportScreen queue={importQueue} t={t} language={language} dashboard={dashboard}
-            suppliers={suppliers} loadingSuppliers={loadingSuppliers} importMetadata={importMetadata} setImportMetadata={setImportMetadata}
-            onManageSuppliers={() => setActivePage('suppliers')} renderIdentifier={renderIdentifier} />}
-          {activePage === 'orders' && <OrdersScreen t={t} direction={direction} orders={orders} suppliers={suppliers}
-            filters={{ orderSearch, setOrderSearch, orderStatus, setOrderStatus, orderSupplier, setOrderSupplier }}
-            pagination={{ orderPageOffset, orderPageSize, setOrderOffset, setOrderPageSize }}
-            loadingOrders={loadingOrders} savingOrder={savingOrder} preparingPrint={preparingPrint} renderIdentifier={renderIdentifier}
-            onImport={() => setActivePage('import')} openOrderAction={openOrderAction} setPreviewOrder={setPreviewOrder} exportOrderSummary={exportOrderSummary} />}
-          {activePage === 'suppliers' && <SuppliersScreen t={t} direction={direction} matchingSuppliers={matchingSuppliers}
-            filters={{ supplierSearch, setSupplierSearch, supplierStatus, setSupplierStatus }}
-            pagination={{ supplierPageOffset, supplierPageSize, setSupplierOffset, setSupplierPageSize }}
-            loadingSuppliers={loadingSuppliers} savingSupplier={savingSupplier} preparingPrint={preparingPrint} openSupplierForm={openSupplierForm}
-            onViewOrders={(supplier) => { setOrderSearch(''); setOrderStatus(''); setOrderSupplier(String(supplier.id)); setOrderOffset(0); setActivePage('orders'); }}
-            onToggleSupplier={(supplier) => { setSupplierError(''); setSupplierToToggle(supplier); }} />}
-          {activePage === 'sales' && <SalesScreen t={t} direction={direction} sales={sales}
-            filters={{ salesSearch, setSalesSearch, fromDate, setFromDate, toDate, setToDate }}
-            pagination={{ salesPageOffset, salesPageSize, setSalesOffset, setSalesPageSize, saleCardsPageOffset, saleCardsPageSize, setSaleCardsOffset, setSaleCardsPageSize }}
-            details={{ selectedSale, setSelectedSale, selectedSaleRecord, saleCategories, saleCategory, setSaleCategory, visibleSaleCards }}
-            preparingPrint={preparingPrint} printingSale={printingSale} renderIdentifier={renderIdentifier}
-            notice={notice} dismissNotice={() => setNotice(null)}
-            openSaleDetails={openSaleDetails} saveCardsFile={saveCardsFile} printSaleCards={printSaleCards} />}
-          {activePage === 'reports' && <ReportsScreen t={t} direction={direction} sales={sales} fromDate={fromDate} toDate={toDate} preparingPrint={preparingPrint}
-            onFromDateChange={(value) => setSaleDateFilter(setFromDate, value)}
-            onToDateChange={(value) => setSaleDateFilter(setToDate, value)}
-            onClearDates={() => { setFromDate(''); setToDate(''); }}
-            onOpenSale={(id) => { setActivePage('sales'); openSaleDetails(id); }} />}
-        </div>
+        <PageContent
+          t={t}
+          language={language}
+          activePage={activePage}
+          isBulkReturn={isBulkReturn}
+          rangeReturnMode={rangeReturnMode}
+          cardReturnRange={cardReturnRange}
+          rangeMatches={rangeMatches}
+          automaticBackup={automaticBackup}
+          backupDisabled={configuringBackup || backingUp || restoring || resetting}
+          onConfigureBackup={configureAutomaticBackup}
+          notice={notice}
+          selectedSaleRecord={selectedSaleRecord}
+          onDismissNotice={() => setNotice(null)}
+          loading={loading}
+          screenProps={{
+            home: {
+              t,
+              dashboard,
+              sales,
+              onOpenSale: (id) => { setActivePage('sales'); openSaleDetails(id); },
+            },
+            dataManagement: {
+              t,
+              disabled: backingUp || restoring || resetting || configuringBackup || automaticBackup?.running,
+              backingUp,
+              restoring,
+              resetting,
+              onBackup: backupDatabase,
+              onRestore: restoreDatabase,
+              onReset: resetDatabase,
+            },
+            inventory: {
+              t,
+              dashboard,
+              cards,
+              totalCards,
+              filters: {
+                search,
+                setSearch,
+                statusFilter,
+                setStatusFilter,
+                categoryFilter,
+                setCategoryFilter,
+                setOffset,
+              },
+              selection: {
+                selectedIds,
+                setSelectedIds,
+                setSaleDialogOpen,
+                exportSelectedCards,
+                printingSale,
+                setReturningCard,
+              },
+              pagination: inventoryPagination,
+              pageOffset: cardOffset,
+              pageSize: cardPageSize,
+              renderIdentifier,
+            },
+            categories: {
+              t,
+              language,
+              categories,
+              onSave: saveCategory,
+              onSetDeleted: setCategoryDeleted,
+            },
+            companies: {
+              t,
+              language,
+              companies,
+              loading: loadingCompanies,
+              onSave: saveCompany,
+              onRevealPin: revealCompanyPin,
+              onRetry: loadCompanies,
+            },
+            bulkSale: {
+              t,
+              direction,
+              dashboard,
+              categories,
+              companies,
+              form: bulkSaleForm,
+              setForm: setBulkSaleForm,
+              onSubmit: submitBulkSale,
+              onManageCompanies: () => setActivePage('companies'),
+              saving: savingBulkSale,
+              loading: loading || loadingCompanies,
+              rows: bulkSaleRows,
+              setRows: setBulkSaleRows,
+              onExportRow: exportBulkRow,
+              onExportAll: exportAllBulkRows,
+            },
+            bulkReturn: {
+              t,
+              dashboard,
+              cards,
+              loading,
+              savingBulkReturn,
+              state: {
+                returnMethod,
+                returnPrintId,
+                returnSingleIdentifier,
+                returnRangeForm,
+                returnFilters,
+                rangeReturnMode,
+                cardReturnRange,
+                rangeMatches,
+                returnIds,
+              },
+              actions: {
+                setReturnMethod,
+                setReturnSingleIdentifier,
+                setRangeMatches,
+                setReturnFilters,
+                previewReturnRange,
+                setReturnPrintId,
+                updateReturnRangeForm,
+                setPendingRangeReturn,
+                setBulkReturnOpen,
+                setReturnIds,
+              },
+              pagination: inventoryPagination,
+              renderIdentifier,
+            },
+            import: {
+              queue: importQueue,
+              t,
+              language,
+              dashboard,
+              suppliers,
+              loadingSuppliers,
+              importMetadata,
+              setImportMetadata,
+              onManageSuppliers: () => setActivePage('suppliers'),
+              renderIdentifier,
+            },
+            orders: {
+              t,
+              direction,
+              orders,
+              suppliers,
+              filters: {
+                orderSearch,
+                setOrderSearch,
+                orderStatus,
+                setOrderStatus,
+                orderSupplier,
+                setOrderSupplier,
+              },
+              pagination: {
+                orderPageOffset,
+                orderPageSize,
+                setOrderOffset,
+                setOrderPageSize,
+              },
+              loadingOrders,
+              savingOrder,
+              preparingPrint,
+              renderIdentifier,
+              onImport: () => setActivePage('import'),
+              openOrderAction,
+              setPreviewOrder,
+              exportOrderSummary,
+            },
+            suppliers: {
+              t,
+              direction,
+              matchingSuppliers,
+              filters: {
+                supplierSearch,
+                setSupplierSearch,
+                supplierStatus,
+                setSupplierStatus,
+              },
+              pagination: {
+                supplierPageOffset,
+                supplierPageSize,
+                setSupplierOffset,
+                setSupplierPageSize,
+              },
+              loadingSuppliers,
+              savingSupplier,
+              preparingPrint,
+              openSupplierForm,
+              onViewOrders: (supplier) => { setOrderSearch(''); setOrderStatus(''); setOrderSupplier(String(supplier.id)); setOrderOffset(0); setActivePage('orders'); },
+              onToggleSupplier: (supplier) => { setSupplierError(''); setSupplierToToggle(supplier); },
+            },
+            sales: {
+              t,
+              direction,
+              sales: filteredSales,
+              salesOptions: sales,
+              categories,
+              companies,
+              filters: {
+                salesSearch,
+                setSalesSearch,
+                salesCategory,
+                setSalesCategory,
+                salesCompany,
+                setSalesCompany,
+                fromDate,
+                setFromDate,
+                toDate,
+                setToDate,
+              },
+              pagination: {
+                salesPageOffset,
+                salesPageSize,
+                setSalesOffset,
+                setSalesPageSize,
+                saleCardsPageOffset,
+                saleCardsPageSize,
+                setSaleCardsOffset,
+                setSaleCardsPageSize,
+              },
+              details: {
+                selectedSale,
+                setSelectedSale,
+                selectedSaleRecord,
+                saleCategories,
+                saleCategory,
+                setSaleCategory,
+                visibleSaleCards,
+              },
+              preparingPrint,
+              printingSale,
+              renderIdentifier,
+              notice,
+              dismissNotice: () => setNotice(null),
+              openSaleDetails,
+              saveCardsFile,
+              printSaleCards,
+            },
+            reports: {
+              t,
+              direction,
+              sales,
+              fromDate,
+              toDate,
+              preparingPrint,
+              onFromDateChange: (value) => setSaleDateFilter(setFromDate, value),
+              onToDateChange: (value) => setSaleDateFilter(setToDate, value),
+              onClearDates: () => { setFromDate(''); setToDate(''); },
+              onOpenSale: (id) => { setActivePage('sales'); openSaleDetails(id); },
+            },
+          }}
+        />
         <footer className="app-footer">
           <span className="footer-attribution" dir="ltr">
             <img src={masalLogo} alt="" />
@@ -1189,122 +1391,102 @@ function App({ initialLanguage = 'ar', onLogout }) {
         {copyNotice?.type === 'error' && <button type="button" onClick={() => setCopyNotice(null)} aria-label={t.closeNotice}><FiX /></button>}
       </div>
 
-      <ImportDialogs queue={importQueue} t={t} renderIdentifier={renderIdentifier} />
+      <ImportDialogs
+        queue={importQueue}
+        t={t}
+        renderIdentifier={renderIdentifier}
+      />
       {logoutOpen && (
-        <div className="modal-backdrop" role="presentation">
-          <form className="sale-modal" role="dialog" aria-modal="true" aria-labelledby="logout-title" onSubmit={confirmLogout}>
-            <h2 id="logout-title">{t.logout}</h2>
-            <p>{t.logoutWarning}</p>
-            {logoutError && <div className="notice error" role="alert">{logoutError}</div>}
-            <div className="modal-actions">
-              <button type="button" className="button button-outline" autoFocus disabled={logoutBusy} onClick={() => setLogoutOpen(false)}>{t.cancel}</button>
-              <button type="submit" className="button button-primary" disabled={logoutBusy}>{logoutBusy ? t.loading : t.logout}</button>
-            </div>
-          </form>
-        </div>
+        <LogoutDialog
+          t={t}
+          error={logoutError}
+          busy={logoutBusy}
+          onCancel={() => setLogoutOpen(false)}
+          onSubmit={confirmLogout}
+        />
       )}
       {previewOrder && (
-        <OrderPreview order={previewOrder} language={language} t={t} direction={direction}
-          pageSize={previewOrderPageSize} setPageSize={setPreviewOrderPageSize}
-          onClose={() => setPreviewOrder(null)} onCardDeleted={handleOrderCardDeleted}
-          renderIdentifier={renderIdentifier} />
+        <OrderPreview
+          order={previewOrder}
+          language={language}
+          t={t}
+          direction={direction}
+          pageSize={previewOrderPageSize}
+          setPageSize={setPreviewOrderPageSize}
+          onClose={() => setPreviewOrder(null)}
+          onCardDeleted={handleOrderCardDeleted}
+          renderIdentifier={renderIdentifier}
+        />
       )}
       {supplierForm && (
-        <div className="modal-backdrop" role="presentation">
-          <form className="sale-modal supplier-modal" role="dialog" aria-modal="true" aria-labelledby="supplier-form-title" onSubmit={submitSupplier}>
-            <h2 id="supplier-form-title">{supplierForm.id ? t.editSupplier : t.addSupplier}</h2>
-            <label>{t.supplierName}<input autoFocus required disabled={savingSupplier} value={supplierForm.name} onChange={(event) => setSupplierForm({ ...supplierForm, name: event.target.value })} /></label>
-            <label>{t.supplierNotes}<textarea rows="3" disabled={savingSupplier} value={supplierForm.notes} onChange={(event) => setSupplierForm({ ...supplierForm, notes: event.target.value })} /></label>
-            {supplierError && <div className="notice error" role="alert">{supplierError}</div>}
-            <div className="modal-actions">
-              <button type="button" className="button button-outline" disabled={savingSupplier} onClick={() => setSupplierForm(null)}>{t.cancel}</button>
-              <button type="submit" className="button button-primary" disabled={savingSupplier}>{savingSupplier ? t.savingSale : t.saveSupplier}</button>
-            </div>
-          </form>
-        </div>
+        <SupplierFormDialog
+          t={t}
+          form={supplierForm}
+          setForm={setSupplierForm}
+          error={supplierError}
+          saving={savingSupplier}
+          onCancel={() => setSupplierForm(null)}
+          onSubmit={submitSupplier}
+        />
       )}
       {supplierToToggle && (
-        <div className="modal-backdrop" role="presentation">
-          <form className="sale-modal" role="dialog" aria-modal="true" aria-labelledby="supplier-toggle-title" onSubmit={confirmSupplierToggle}>
-            <h2 id="supplier-toggle-title">{supplierToToggle.active ? t.deactivateSupplier : t.reactivateSupplier}</h2>
-            <p>{t.supplierToggleConfirmation(supplierToToggle.name, supplierToToggle.active)}</p>
-            {supplierError && <div className="notice error" role="alert">{supplierError}</div>}
-            <div className="modal-actions">
-              <button type="button" className="button button-outline" disabled={savingSupplier} onClick={() => setSupplierToToggle(null)}>{t.cancel}</button>
-              <button type="submit" className="button button-primary" disabled={savingSupplier}>{savingSupplier ? t.savingSale : supplierToToggle.active ? t.deactivateSupplier : t.reactivateSupplier}</button>
-            </div>
-          </form>
-        </div>
+        <SupplierToggleDialog
+          t={t}
+          supplier={supplierToToggle}
+          error={supplierError}
+          saving={savingSupplier}
+          onCancel={() => setSupplierToToggle(null)}
+          onSubmit={confirmSupplierToggle}
+        />
       )}
       {orderAction && (
-        <div className="modal-backdrop" role="presentation">
-          <form className="sale-modal order-modal" role="dialog" aria-modal="true" aria-labelledby="order-action-title" onSubmit={confirmOrderAction}>
-            <h2 id="order-action-title">{orderAction.kind === 'fulfill' ? t.fulfillOrder : orderAction.kind === 'delete' ? t.deleteOrder : t.cancelOrder}</h2>
-            <p>{orderAction.kind === 'fulfill'
-              ? t.fulfillOrderNote({ ...orderAction.order, category: getCategoryLabel(orderAction.order.category) })
-              : orderAction.kind === 'delete'
-                ? t.deleteOrderConfirmation(orderAction.order.orderNumber, orderAction.order.linkedCardCount)
-              : t.cancelOrderConfirmation(orderAction.order.orderNumber)}</p>
-            {orderAction.kind === 'delete' && <p>{t.deleteOrderWarning}</p>}
-            {orderAction.kind === 'fulfill' && <>
-              <label>{t.orderFiles}<input type="file" accept=".txt,.csv,.xls,.xlsx" required multiple disabled={savingOrder} onChange={(event) => setOrderFiles(Array.from(event.target.files))} /></label>
-              <label>{t.fallbackExpirationDate}<input type="date" value={orderExpirationDate} disabled={savingOrder} onChange={(event) => setOrderExpirationDate(event.target.value)} /></label>
-              <p>{t.fallbackExpirationNote}</p>
-              <p>{t.fulfillOrderWarning}</p>
-            </>}
-            {orderActionError && <div className="notice error" role="alert">{orderActionError}</div>}
-            <div className="modal-actions">
-              <button type="button" className="button button-outline" disabled={savingOrder} onClick={() => { setOrderAction(null); setOrderFiles([]); setOrderExpirationDate(''); }}>{t.cancel}</button>
-              <button type="submit" className={`button ${orderAction.kind === 'delete' ? 'button-danger' : 'button-primary'}`} disabled={savingOrder || (orderAction.kind === 'fulfill' && !orderFiles.length)}>{savingOrder ? t.savingSale : orderAction.kind === 'fulfill' ? t.fulfillOrder : orderAction.kind === 'delete' ? t.deleteOrder : t.cancelOrder}</button>
-            </div>
-          </form>
-        </div>
+        <OrderActionDialog
+          t={t}
+          orderAction={orderAction}
+          orderActionError={orderActionError}
+          orderFiles={orderFiles}
+          setOrderFiles={setOrderFiles}
+          orderExpirationDate={orderExpirationDate}
+          setOrderExpirationDate={setOrderExpirationDate}
+          savingOrder={savingOrder}
+          onSubmit={confirmOrderAction}
+          onCancel={() => { setOrderAction(null); setOrderFiles([]); setOrderExpirationDate(''); }}
+        />
       )}
       {bulkReturnOpen && (
-        <div className="modal-backdrop" role="presentation">
-          <form className="sale-modal" role="dialog" aria-modal="true" aria-labelledby="bulk-return-title" onSubmit={confirmBulkReturn}>
-            <h2 id="bulk-return-title">{t.bulkReturnTitle}</h2>
-            <p>{pendingRangeReturn
-              ? pendingRangeReturn.range.type === 'printId' && pendingRangeReturn.range.from === pendingRangeReturn.range.to
-                ? t.printIdReturnConfirmation(pendingRangeReturn.matches.length, pendingRangeReturn.range.from)
-                : pendingRangeReturn.range.type === 'serialExact' || pendingRangeReturn.range.type === 'cardIdExact'
-                ? t.singleReturnConfirmation(pendingRangeReturn.range.from)
-                : t.rangeReturnConfirmation(pendingRangeReturn.matches.length, pendingRangeReturn.range.from, pendingRangeReturn.range.to)
-              : t.bulkReturnConfirmation(returnIds.length)}</p>
-            <div className="modal-actions">
-              <button autoFocus type="button" className="button button-outline" disabled={savingBulkReturn} onClick={() => setBulkReturnOpen(false)}>{t.cancel}</button>
-              <button type="submit" className="button button-primary" disabled={savingBulkReturn}>{savingBulkReturn ? t.savingSale : t.confirmReturn}</button>
-            </div>
-          </form>
-        </div>
+        <BulkReturnDialog
+          t={t}
+          pendingRangeReturn={pendingRangeReturn}
+          returnCount={returnIds.length}
+          saving={savingBulkReturn}
+          onCancel={() => setBulkReturnOpen(false)}
+          onSubmit={confirmBulkReturn}
+        />
       )}
       {returningCard && (
-        <div className="modal-backdrop" role="presentation">
-          <form className="sale-modal" role="dialog" aria-modal="true" aria-labelledby="return-card-title" onSubmit={confirmCardReturn}>
-            <h2 id="return-card-title">{t.returnToInventory}</h2>
-            <p>{t.returnCardConfirmation(returningCard.cardId)}</p>
-            <div className="modal-actions">
-              <button autoFocus type="button" className="button button-outline" disabled={savingReturn} onClick={() => setReturningCard(null)}>{t.cancel}</button>
-              <button type="submit" className="button button-primary" disabled={savingReturn}>{savingReturn ? t.savingSale : t.confirmReturn}</button>
-            </div>
-          </form>
-        </div>
+        <ReturnCardDialog
+          t={t}
+          card={returningCard}
+          saving={savingReturn}
+          onCancel={() => setReturningCard(null)}
+          onSubmit={confirmCardReturn}
+        />
       )}
       {saleDialogOpen && (
-        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeSaleDialog(); }}>
-          <form className="sale-modal" onSubmit={submitSale} dir={direction}>
-              <button type="button" className="modal-close icon-button" onClick={closeSaleDialog} aria-label={t.closeSaleDialog}><FiX /></button>
-            <span className="modal-icon"><FiShoppingBag /></span>
-              <h2>{pendingSaleExport?.format === 'print' ? t.recordSaleAndPrint : pendingSaleExport ? t.recordSaleAndExport(pendingSaleExport.format.toUpperCase()) : t.recordCardSale}</h2>
-              <p>{pendingSaleExport?.format === 'print' ? t.salePrintConfirmation(pendingSaleExport.cards.length) : pendingSaleExport ? t.saleExportConfirmation(pendingSaleExport.cards.length, pendingSaleExport.format.toUpperCase()) : t.saleConfirmation(selectedIds.length)}</p>
-            <CompanySelect t={t} companies={companies} value={saleForm.companyId} disabled={savingSale || loadingCompanies}
-              onChange={(companyId) => setSaleForm({ ...saleForm, companyId })} autoFocus />
-            <button type="button" className="text-button" disabled={savingSale} onClick={() => { closeSaleDialog(); setActivePage('companies'); }}>{t.manageCompanies}</button>
-            <label>{t.saleSource}<input value={saleForm.source} onChange={(event) => setSaleForm({ ...saleForm, source: event.target.value })} placeholder={t.optionalSourcePlaceholder} /></label>
-            <label>{t.saleDate}<input type="date" required value={saleForm.saleDate} onChange={(event) => setSaleForm({ ...saleForm, saleDate: event.target.value })} /></label>
-            <div className="modal-actions"><button type="button" className="button button-outline" onClick={closeSaleDialog}>{t.cancel}</button><button type="submit" className="button button-primary" disabled={savingSale || loadingCompanies || !companies?.some((company) => String(company.id) === saleForm.companyId)}>{savingSale ? t.savingSale : pendingSaleExport?.format === 'print' ? t.confirmSaleAndPrint : pendingSaleExport ? t.confirmSaleAndExport(pendingSaleExport.format.toUpperCase()) : t.confirmSale}</button></div>
-          </form>
-        </div>
+        <SaleDialog
+          t={t}
+          direction={direction}
+          pendingSaleExport={pendingSaleExport}
+          selectedCount={selectedIds.length}
+          companies={companies}
+          saleForm={saleForm}
+          setSaleForm={setSaleForm}
+          savingSale={savingSale}
+          loadingCompanies={loadingCompanies}
+          onClose={closeSaleDialog}
+          onSubmit={submitSale}
+          onManageCompanies={() => { closeSaleDialog(); setActivePage('companies'); }}
+        />
       )}
     </main>
   );

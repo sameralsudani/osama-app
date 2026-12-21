@@ -35,7 +35,9 @@ export default function LoginGate() {
     return () => { active = false; };
   }, [attempt, language, t]);
 
-  if (!window.cardApp || status?.authenticated) return <App initialLanguage={language} onLogout={(currentLanguage) => {
+  if (!window.cardApp || status?.authenticated) return <App
+    initialLanguage={language}
+    onLogout={(currentLanguage) => {
     setLanguage(currentLanguage);
     setMode('login');
     setPassword('');
@@ -44,7 +46,8 @@ export default function LoginGate() {
     setSavedCode(false);
     setError('');
     setStatus({ configured: true, authenticated: false });
-  }} />;
+  }}
+  />;
 
   const resetFields = () => {
     setPassword('');

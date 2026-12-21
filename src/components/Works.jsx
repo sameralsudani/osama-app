@@ -10,7 +10,9 @@ import { fadeIn, textVariant } from "../utils/motion";
 
 const ProjectCard = ({ name, description, tags, image, source_code_link }) => {
   return (
-    <motion.div variants={fadeIn("up", "spring")}>
+    <motion.div
+      variants={fadeIn("up", "spring")}
+    >
       <Tilt
         options={{
           max: 45,
@@ -53,12 +55,17 @@ const ProjectCard = ({ name, description, tags, image, source_code_link }) => {
 const Works = () => {
   return (
     <>
-      <motion.div variants={textVariant()}>
+      <motion.div
+        variants={textVariant()}
+      >
         <p className={`${styles.sectionSubText} `}>My work</p>
         <h2 className={`${styles.sectionHeadText}`}>Projects</h2>
       </motion.div>
       <div className="w-full flex">
-        <motion.p variants={fadeIn("", "", 0.1)} className="mt-3 text-secondary text-[17px] max-w-3xl leading-[30px]">
+        <motion.p
+          variants={fadeIn("", "", 0.1)}
+          className="mt-3 text-secondary text-[17px] max-w-3xl leading-[30px]"
+        >
           Following projects showcase my skills and experience through examples
           of my work. Each project is briefly described with links to code
           repositories in it.
@@ -66,7 +73,10 @@ const Works = () => {
       </div>
       <div className="mt-20 flex flex-wrap gap-7">
         {projects.map((project, index) => (
-          <ProjectCard key={`project-${index}`} {...project} />
+          <ProjectCard
+            key={`project-${index}`}
+            {...project}
+          />
         ))}
       </div>
     </>

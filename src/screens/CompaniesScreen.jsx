@@ -52,7 +52,11 @@ export default function CompaniesScreen({ t, language, companies, loading, onSav
   };
   return (
     <>
-      <PageIntro title={t.companiesTitle} description={t.companiesDescription} eyebrow={t.pageEyebrow} />
+      <PageIntro
+        title={t.companiesTitle}
+        description={t.companiesDescription}
+        eyebrow={t.pageEyebrow}
+      />
       <section className="panel">
         <div className="filter-row">
           <label className="search-field inventory-search"><input aria-label={t.companySearch} placeholder={t.companySearch}
@@ -70,7 +74,11 @@ export default function CompaniesScreen({ t, language, companies, loading, onSav
               <td>{company.hasZipPin ? <span className="company-pin" dir="ltr">
                 <button type="button" className="icon-button" disabled={loadingPin || saving}
                   aria-label={revealedPin?.id === company.id ? t.hideCompanyPin(company.name) : t.showCompanyPin(company.name)}
-                  onClick={() => togglePin(company)}>{revealedPin?.id === company.id ? <FiEyeOff aria-hidden="true" /> : <FiEye aria-hidden="true" />}</button>
+                  onClick={() => togglePin(company)}>{revealedPin?.id === company.id ? <FiEyeOff
+                    aria-hidden="true"
+                  /> : <FiEye
+                    aria-hidden="true"
+                  />}</button>
                 <bdi dir="ltr">{revealedPin?.id === company.id ? revealedPin.pin : '••••••'}</bdi>
               </span> : '—'}</td>
               <td>{company.saleCount}</td>

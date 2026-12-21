@@ -18,7 +18,11 @@ const CanvasLoader = () => {
   };
 
   return (
-    <Html as="div" center style={containerStyle}>
+    <Html
+      as="div"
+      center
+      style={containerStyle}
+    >
       <span className="canvas-loader" />
       <p style={textStyle}>{progress.toFixed(2)}%</p>
     </Html>

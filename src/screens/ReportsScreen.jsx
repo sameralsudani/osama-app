@@ -40,7 +40,11 @@ export default function ReportsScreen({ t, direction, sales, fromDate, toDate, o
 
   return (
     <>
-      <PageIntro title={t.reportsTitle} description={t.reportsDescription} eyebrow={t.pageEyebrow} />
+      <PageIntro
+        title={t.reportsTitle}
+        description={t.reportsDescription}
+        eyebrow={t.pageEyebrow}
+      />
       <section className="panel">
         <div className="filter-row report-filters">
           <label className="date-filter">{t.fromDate}<input type="date" value={fromDate} onChange={(event) => onFromDateChange(event.target.value)} /></label>
@@ -52,7 +56,10 @@ export default function ReportsScreen({ t, direction, sales, fromDate, toDate, o
           <div><small>{t.totalCardsSold}</small><strong>{salesCount}</strong></div>
           <div><small>{t.companyCount}</small><strong>{reportByCompany.length}</strong></div>
         </div>
-        <SectionHeading title={t.salesByCompany} subtitle={t.salesByCompanySubtitle} />
+        <SectionHeading
+          title={t.salesByCompany}
+          subtitle={t.salesByCompanySubtitle}
+        />
         <div className="table-scroll">
           <table className="data-table">
             <thead><tr><th scope="col" aria-label={t.rowNumber}>#</th><th>{t.company}</th><th>{t.saleFileCountColumn}</th><th>{t.soldCardsColumn}</th></tr></thead>
@@ -64,13 +71,36 @@ export default function ReportsScreen({ t, direction, sales, fromDate, toDate, o
         </div>
       </section>
       <section className="panel report-history">
-        <SectionHeading title={t.salesHistory} subtitle={t.selectFileToRetrieve} />
+        <SectionHeading
+          title={t.salesHistory}
+          subtitle={t.selectFileToRetrieve}
+        />
         <div className="screen-only">
-          <SalesHistoryTable t={t} sales={sales.slice(pageOffset, pageOffset + pageSize)} offset={pageOffset} onOpenSale={onOpenSale} scrollRef={historyScroll} scrollClass="report-history-scroll" />
-          <ListPagination total={sales.length} offset={pageOffset} size={pageSize} setPageOffset={setOffset} setSize={setPageSize}
-            label={t.salesPagination} sizeLabel={t.salesPerPage} t={t} direction={direction} />
+          <SalesHistoryTable
+            t={t}
+            sales={sales.slice(pageOffset, pageOffset + pageSize)}
+            offset={pageOffset}
+            onOpenSale={onOpenSale}
+            scrollRef={historyScroll}
+            scrollClass="report-history-scroll"
+          />
+          <ListPagination
+            total={sales.length}
+            offset={pageOffset}
+            size={pageSize}
+            setPageOffset={setOffset}
+            setSize={setPageSize}
+            label={t.salesPagination}
+            sizeLabel={t.salesPerPage}
+            t={t}
+            direction={direction}
+          />
         </div>
-        {preparingPrint && <div className="print-only"><SalesHistoryTable t={t} sales={sales} onOpenSale={onOpenSale} /></div>}
+        {preparingPrint && <div className="print-only"><SalesHistoryTable
+          t={t}
+          sales={sales}
+          onOpenSale={onOpenSale}
+        /></div>}
       </section>
     </>
   );

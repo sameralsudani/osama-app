@@ -19,7 +19,9 @@ function props() {
 describe('SuppliersScreen', () => {
   it('changes filters and returns to the first page', () => {
     const p = props();
-    render(<SuppliersScreen {...p} />);
+    render(<SuppliersScreen
+      {...p}
+    />);
     fireEvent.change(screen.getByPlaceholderText(t.supplierSearch), { target: { value: 'Supplier' } });
     chooseOption(screen.getByLabelText(t.status), t.supplierInactive);
     expect(p.filters.setSupplierSearch).toHaveBeenCalledWith('Supplier');
@@ -30,7 +32,9 @@ describe('SuppliersScreen', () => {
 
   it('routes edit, orders and activation actions to the correct supplier', () => {
     const p = props();
-    render(<SuppliersScreen {...p} />);
+    render(<SuppliersScreen
+      {...p}
+    />);
     const active = screen.getByText('Supplier A').closest('tr');
     const inactive = screen.getByText('Supplier B').closest('tr');
     expect(within(active).getByText(t.supplierActive)).toBeTruthy();
@@ -46,14 +50,21 @@ describe('SuppliersScreen', () => {
   it('paginates suppliers on screen and shows all suppliers for printing', () => {
     const p = props();
     p.matchingSuppliers = Array.from({ length: 26 }, (_, index) => ({ ...suppliers[0], id: index + 1, name: `Supplier ${index + 1}` }));
-    const { rerender } = render(<SuppliersScreen {...p} />);
+    const { rerender } = render(<SuppliersScreen
+      {...p}
+    />);
     expect(screen.queryByText('Supplier 26')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: t.nextPage }));
     expect(p.pagination.setSupplierOffset).toHaveBeenCalledWith(25);
     p.pagination.supplierPageOffset = 25;
-    rerender(<SuppliersScreen {...p} />);
+    rerender(<SuppliersScreen
+      {...p}
+    />);
     expect(within(screen.getByText('Supplier 26').closest('tr')).getAllByRole('cell')[0].textContent).toBe('26');
-    rerender(<SuppliersScreen {...p} preparingPrint />);
+    rerender(<SuppliersScreen
+      {...p}
+      preparingPrint
+    />);
     expect(within(screen.getByText('Supplier 1').closest('tr')).getAllByRole('cell')[0].textContent).toBe('1');
     expect(within(screen.getByText('Supplier 26').closest('tr')).getAllByRole('cell')[0].textContent).toBe('26');
   });

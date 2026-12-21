@@ -48,14 +48,23 @@ export default function CategoriesScreen({ t, language, categories, onSave, onSe
 
   return (
     <>
-      <PageIntro title={t.categoriesTitle} description={t.categoriesDescription} eyebrow={t.pageEyebrow} />
+      <PageIntro
+        title={t.categoriesTitle}
+        description={t.categoriesDescription}
+        eyebrow={t.pageEyebrow}
+      />
       <section className="panel">
         <div className="filter-row">
           <label className="search-field inventory-search">
             <input aria-label={t.categorySearch} placeholder={t.categorySearch} value={search} onChange={(event) => setSearch(event.target.value)} />
           </label>
-          <SearchableSelect t={t} aria-label={t.categoryView} value={showDeleted ? 'deleted' : 'active'} disabled={saving}
-            onChange={(event) => { setShowDeleted(event.target.value === 'deleted'); setError(''); }}>
+          <SearchableSelect
+            t={t}
+            aria-label={t.categoryView}
+            value={showDeleted ? 'deleted' : 'active'}
+            disabled={saving}
+            onChange={(event) => { setShowDeleted(event.target.value === 'deleted'); setError(''); }}
+          >
             <option value="active">{t.activeCategories}</option><option value="deleted">{t.deletedCategories}</option>
           </SearchableSelect>
           <button type="button" className="button button-primary" disabled={saving} onClick={() => openForm()}>{t.addCategory}</button>

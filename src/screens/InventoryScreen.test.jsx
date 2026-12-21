@@ -14,7 +14,9 @@ function props() {
 describe('InventoryScreen', () => {
   it('resets the page when changing search, status or category', () => {
     const p = props();
-    render(<InventoryScreen {...p} />);
+    render(<InventoryScreen
+      {...p}
+    />);
     fireEvent.change(screen.getByPlaceholderText(t.searchCard), { target: { value: 'serial' } });
     chooseOption(screen.getByLabelText(t.status), t.sold);
     chooseOption(screen.getByLabelText(t.category), '1000IQD');
@@ -27,7 +29,9 @@ describe('InventoryScreen', () => {
 
   it('selects only available cards and returns a sold card', () => {
     const p = props();
-    render(<InventoryScreen {...p} />);
+    render(<InventoryScreen
+      {...p}
+    />);
     expect(screen.getByLabelText(t.selectCard('CARD-2')).disabled).toBe(true);
     fireEvent.click(screen.getByLabelText(t.selectAllAvailable));
     const update = p.selection.setSelectedIds.mock.calls[0][0];
@@ -38,14 +42,24 @@ describe('InventoryScreen', () => {
 
   it('numbers cards before the selection column and continues across pages', () => {
     const p = props();
-    const { rerender } = render(<InventoryScreen {...p} pageOffset={0} />);
+    const { rerender } = render(<InventoryScreen
+      {...p}
+      pageOffset={0}
+    />);
     expect(screen.getByRole('columnheader', { name: t.rowNumber })).toBeTruthy();
     expect(screen.queryByRole('columnheader', { name: t.company })).toBeNull();
     expect(within(screen.getByText('CARD-1').closest('tr')).getAllByRole('cell')[0].textContent).toBe('1');
     expect(within(screen.getByText('CARD-2').closest('tr')).getAllByRole('cell')[0].textContent).toBe('2');
-    rerender(<InventoryScreen {...p} pageOffset={25} />);
+    rerender(<InventoryScreen
+      {...p}
+      pageOffset={25}
+    />);
     expect(within(screen.getByText('CARD-1').closest('tr')).getAllByRole('cell')[0].textContent).toBe('26');
-    rerender(<InventoryScreen {...p} cards={[]} pageOffset={0} />);
+    rerender(<InventoryScreen
+      {...p}
+      cards={[]}
+      pageOffset={0}
+    />);
     expect(screen.getByText(t.noMatchingCards).getAttribute('colspan')).toBe('11');
   });
 
@@ -53,7 +67,9 @@ describe('InventoryScreen', () => {
     const p = props();
     p.selection.selectedIds = [1];
     p.selection.printingSale = true;
-    render(<InventoryScreen {...p} />);
+    render(<InventoryScreen
+      {...p}
+    />);
     fireEvent.click(screen.getByRole('button', { name: t.recordSale }));
     fireEvent.click(screen.getByRole('button', { name: t.exportCsv }));
     fireEvent.click(screen.getByRole('button', { name: t.clearSelection }));
@@ -65,14 +81,26 @@ describe('InventoryScreen', () => {
 
   it('returns to the top when the page or filters change', () => {
     const p = props();
-    const { container, rerender } = render(<InventoryScreen {...p} pageOffset={0} pageSize={25} />);
+    const { container, rerender } = render(<InventoryScreen
+      {...p}
+      pageOffset={0}
+      pageSize={25}
+    />);
     const scroll = container.querySelector('.inventory-card-area .table-scroll');
     scroll.scrollTop = 300;
-    rerender(<InventoryScreen {...p} pageOffset={25} pageSize={25} />);
+    rerender(<InventoryScreen
+      {...p}
+      pageOffset={25}
+      pageSize={25}
+    />);
     expect(scroll.scrollTop).toBe(0);
     scroll.scrollTop = 300;
     p.filters.search = 'serial';
-    rerender(<InventoryScreen {...p} pageOffset={0} pageSize={25} />);
+    rerender(<InventoryScreen
+      {...p}
+      pageOffset={0}
+      pageSize={25}
+    />);
     expect(scroll.scrollTop).toBe(0);
   });
 });

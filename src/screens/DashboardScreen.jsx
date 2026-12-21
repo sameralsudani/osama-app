@@ -18,14 +18,37 @@ export default function DashboardScreen({ t, dashboard, sales, onOpenSale }) {
         </div>
       </section>
       <section className="stats-grid">
-        <StatCard label={t.totalCards} value={dashboard.total} icon={<FiArchive />} tone="purple" />
-        <StatCard label={t.availableCards} value={dashboard.available} icon={<FiCheck />} tone="green" />
-        <StatCard label={t.soldCards} value={dashboard.sold} icon={<FiShoppingBag />} tone="orange" />
-        <StatCard label={t.salesToday} value={dashboard.soldToday} icon={<FiBarChart2 />} tone="blue" />
+        <StatCard
+          label={t.totalCards}
+          value={dashboard.total}
+          icon={<FiArchive />}
+          tone="purple"
+        />
+        <StatCard
+          label={t.availableCards}
+          value={dashboard.available}
+          icon={<FiCheck />}
+          tone="green"
+        />
+        <StatCard
+          label={t.soldCards}
+          value={dashboard.sold}
+          icon={<FiShoppingBag />}
+          tone="orange"
+        />
+        <StatCard
+          label={t.salesToday}
+          value={dashboard.soldToday}
+          icon={<FiBarChart2 />}
+          tone="blue"
+        />
       </section>
       <section className="content-grid dashboard-grid">
         <div className="panel">
-          <SectionHeading title={t.inventorySummary} subtitle={t.categoryDistribution} />
+          <SectionHeading
+            title={t.inventorySummary}
+            subtitle={t.categoryDistribution}
+          />
           <div className="table-scroll">
             <table className="data-table compact">
               <thead><tr><th scope="col" aria-label={t.rowNumber}>#</th><th>{t.category}</th><th>{t.available}</th><th>{t.sold}</th><th>{t.total}</th></tr></thead>
@@ -43,7 +66,10 @@ export default function DashboardScreen({ t, dashboard, sales, onOpenSale }) {
           </div>
         </div>
         <div className="panel">
-          <SectionHeading title={t.latestSales} subtitle={t.recentSaleFiles} />
+          <SectionHeading
+            title={t.latestSales}
+            subtitle={t.recentSaleFiles}
+          />
           <div className="recent-sales">
             {sales.slice(0, 5).map((sale) => (
               <button className="recent-sale" key={sale.id} onClick={() => onOpenSale(sale.id)}>

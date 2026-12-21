@@ -6,7 +6,12 @@ import { t } from './test-helpers.jsx';
 it('searches and adds or edits buyer companies', async () => {
   const onSave = vi.fn().mockResolvedValue(undefined);
   const companies = [{ id: 1, name: 'First buyer', saleCount: 2 }, { id: 2, name: 'Second buyer', saleCount: 0 }];
-  render(<CompaniesScreen t={t} language="en" companies={companies} onSave={onSave} />);
+  render(<CompaniesScreen
+    t={t}
+    language="en"
+    companies={companies}
+    onSave={onSave}
+  />);
   fireEvent.change(screen.getByLabelText(t.companySearch), { target: { value: 'second' } });
   expect(screen.queryByText('First buyer')).toBeNull();
   expect(within(screen.getByText('Second buyer').closest('tr')).getAllByRole('cell')[0].textContent).toBe('1');
@@ -31,11 +36,21 @@ it('keeps the form open on errors and offers retry when loading fails', async ()
   const onSave = vi.fn().mockRejectedValue(new Error('A company with this name already exists.'));
   const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
-    const { rerender } = render(<CompaniesScreen t={t} language="en" companies={null} onRetry={onRetry} />);
+    const { rerender } = render(<CompaniesScreen
+      t={t}
+      language="en"
+      companies={null}
+      onRetry={onRetry}
+    />);
     expect(screen.getByRole('button', { name: t.addCompany }).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: t.retry }));
     expect(onRetry).toHaveBeenCalledOnce();
-    rerender(<CompaniesScreen t={t} language="en" companies={[]} onSave={onSave} />);
+    rerender(<CompaniesScreen
+      t={t}
+      language="en"
+      companies={[]}
+      onSave={onSave}
+    />);
     fireEvent.click(screen.getByRole('button', { name: t.addCompany }));
     fireEvent.change(screen.getByLabelText(t.companyName), { target: { value: 'Buyer' } });
     fireEvent.change(screen.getByLabelText(t.bulkZipPassword), { target: { value: '123456' } });
@@ -54,7 +69,12 @@ it('reveals only the requested PIN and hides it on demand or when editing', asyn
     { id: 1, name: 'First buyer', saleCount: 2, hasZipPin: true },
     { id: 2, name: 'No PIN', saleCount: 0, hasZipPin: false },
   ];
-  render(<CompaniesScreen t={t} language="en" companies={companies} onRevealPin={onRevealPin} />);
+  render(<CompaniesScreen
+    t={t}
+    language="en"
+    companies={companies}
+    onRevealPin={onRevealPin}
+  />);
   const first = within(screen.getByText('First buyer').closest('tr'));
   const second = within(screen.getByText('No PIN').closest('tr'));
   expect(first.getByText('••••••')).toBeTruthy();
@@ -73,9 +93,12 @@ it('reveals only the requested PIN and hides it on demand or when editing', asyn
 it('shows a PIN reveal error without exposing a value', async () => {
   const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
-    render(<CompaniesScreen t={t} language="en"
+    render(<CompaniesScreen
+      t={t}
+      language="en"
       companies={[{ id: 1, name: 'Buyer', saleCount: 0, hasZipPin: true }]}
-      onRevealPin={vi.fn().mockRejectedValue(new Error('Cannot unlock this company ZIP PIN. Edit the company and set it again.'))} />);
+      onRevealPin={vi.fn().mockRejectedValue(new Error('Cannot unlock this company ZIP PIN. Edit the company and set it again.'))}
+    />);
     fireEvent.click(screen.getByRole('button', { name: t.showCompanyPin('Buyer') }));
     expect((await screen.findByRole('alert')).textContent).toContain('Cannot unlock');
     expect(screen.getByText('••••••')).toBeTruthy();

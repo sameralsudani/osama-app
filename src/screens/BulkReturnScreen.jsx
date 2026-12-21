@@ -18,16 +18,26 @@ export default function BulkReturnScreen({ t, dashboard, cards, loading, savingB
   }, [returnFilters.offset, returnFilters.pageSize, returnFilters.query, returnFilters.category, returnMethod, cardReturnRange]);
   return (
     <>
-      <PageIntro title={t.bulkReturnTitle} description={t.bulkReturnDescription} eyebrow={t.pageEyebrow} />
+      <PageIntro
+        title={t.bulkReturnTitle}
+        description={t.bulkReturnDescription}
+        eyebrow={t.pageEyebrow}
+      />
       <section className={`panel inventory-panel${showTable ? ' inventory-list-panel' : ''}`}>
         <div className="form-grid">
           <label>{t.returnMethod}
-            <SearchableSelect t={t} aria-label={t.returnMethod} disabled={savingBulkReturn} value={returnMethod} onChange={(event) => {
+            <SearchableSelect
+              t={t}
+              aria-label={t.returnMethod}
+              disabled={savingBulkReturn}
+              value={returnMethod}
+              onChange={(event) => {
               setReturnMethod(event.target.value);
               setReturnSingleIdentifier('');
               setRangeMatches(null);
               setReturnFilters((current) => ({ ...current, range: null, query: '', category: '', offset: 0 }));
-            }}>
+            }}
+            >
               <option value="selection">{t.selectCardsManually}</option>
               <option value="range">{t.returnByRange}</option>
               <option value="singleSerial">{t.returnBySerial}</option>
@@ -55,7 +65,13 @@ export default function BulkReturnScreen({ t, dashboard, cards, loading, savingB
                 </label>
               ) : (<>
                 <label>{t.rangeIdentifier}
-                  <SearchableSelect t={t} aria-label={t.rangeIdentifier} disabled={savingBulkReturn} value={returnRangeForm.type} onChange={(event) => updateReturnRangeForm({ type: event.target.value, from: '', to: '' })}>
+                  <SearchableSelect
+                    t={t}
+                    aria-label={t.rangeIdentifier}
+                    disabled={savingBulkReturn}
+                    value={returnRangeForm.type}
+                    onChange={(event) => updateReturnRangeForm({ type: event.target.value, from: '', to: '' })}
+                  >
                     <option value="serial">{t.serialNumber}</option><option value="cardId">{t.cardId}</option><option value="printId">{t.printId}</option>
                   </SearchableSelect>
                 </label>
@@ -76,8 +92,13 @@ export default function BulkReturnScreen({ t, dashboard, cards, loading, savingB
                 <input disabled={savingBulkReturn} value={returnFilters.query} placeholder={t.searchCard}
                   onChange={(event) => setReturnFilters({ ...returnFilters, query: event.target.value, offset: 0 })} />
               </label>
-              <SearchableSelect t={t} aria-label={t.category} disabled={savingBulkReturn} value={returnFilters.category}
-                onChange={(event) => setReturnFilters({ ...returnFilters, category: event.target.value, offset: 0 })}>
+              <SearchableSelect
+                t={t}
+                aria-label={t.category}
+                disabled={savingBulkReturn}
+                value={returnFilters.category}
+                onChange={(event) => setReturnFilters({ ...returnFilters, category: event.target.value, offset: 0 })}
+              >
                 <option value="">{t.allCategories}</option>
                 {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{getCategoryLabel(item.category)}</option>)}
               </SearchableSelect>
@@ -107,7 +128,18 @@ export default function BulkReturnScreen({ t, dashboard, cards, loading, savingB
           <>
             {pagination}
             <div className="inventory-card-area" ref={cardArea}>
-              <CardTable rows={cards.filter((card) => card.status === 'sold')} offset={returnFilters.offset} selectable={!rangeReturnMode} returnMode selection={returnIds} setSelection={setReturnIds} loading={loading} savingBulkReturn={savingBulkReturn} renderIdentifier={renderIdentifier} t={t} />
+              <CardTable
+                rows={cards.filter((card) => card.status === 'sold')}
+                offset={returnFilters.offset}
+                selectable={!rangeReturnMode}
+                returnMode
+                selection={returnIds}
+                setSelection={setReturnIds}
+                loading={loading}
+                savingBulkReturn={savingBulkReturn}
+                renderIdentifier={renderIdentifier}
+                t={t}
+              />
             </div>
             {pagination}
           </>

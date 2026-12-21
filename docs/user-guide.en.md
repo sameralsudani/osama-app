@@ -164,7 +164,7 @@ Review the total and paginated preview, then choose **Return all matching cards*
 
 1. Open **Sales & Printing**.
    The sales list shows the categories of the cards still linked to each sale; older mixed-category sales can show multiple categories.
-2. Search by company, sale supplier, or file number; optionally set a start and end date.
+2. Search by company, sale supplier, or file number; optionally filter by category, buyer company, and start and end date. Category filtering includes a mixed-category sale if any linked card matches; the sale's full card count remains shown. These two filters apply only to Sales & Printing, not Reports.
 3. Select **View details** on a sale row to display its cards in a popup. The Company column shows the buyer for that sale; Supplier remains the source of each card. Close the popup to return to the sales list.
 4. Choose TXT, CSV, Excel, or PDF. A system dialog lets you choose where to save the export.
 

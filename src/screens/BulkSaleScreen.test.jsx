@@ -40,10 +40,24 @@ describe('BulkSaleScreen', () => {
   it('updates form values and submits a valid sale', () => {
     const setForm = vi.fn();
     const onSubmit = vi.fn((event) => event.preventDefault());
-    const { rerender } = render(<BulkSaleScreen t={t} dashboard={dashboard} companies={companies} form={form} setForm={setForm} onSubmit={onSubmit} />);
+    const { rerender } = render(<BulkSaleScreen
+      t={t}
+      dashboard={dashboard}
+      companies={companies}
+      form={form}
+      setForm={setForm}
+      onSubmit={onSubmit}
+    />);
     chooseOption(screen.getByLabelText(t.recipientCompany), 'Buyer B');
     expect(setForm).toHaveBeenCalledWith({ ...form, companyId: '2' });
-    rerender(<BulkSaleScreen t={t} dashboard={dashboard} companies={companies} form={{ ...form, companyId: '2' }} setForm={setForm} onSubmit={onSubmit} />);
+    rerender(<BulkSaleScreen
+      t={t}
+      dashboard={dashboard}
+      companies={companies}
+      form={{ ...form, companyId: '2' }}
+      setForm={setForm}
+      onSubmit={onSubmit}
+    />);
     fireEvent.click(screen.getByRole('button', { name: t.confirmSaleAndExport('TXT') }));
     expect(onSubmit).toHaveBeenCalledOnce();
   });
@@ -58,7 +72,14 @@ describe('BulkSaleScreen', () => {
     ['loading', {}, true, false],
     ['saving', {}, false, true],
   ])('disables submission for %s', (_name, changes, loading, saving) => {
-    render(<BulkSaleScreen t={t} dashboard={dashboard} companies={companies} form={{ ...form, ...changes }} loading={loading} saving={saving} />);
+    render(<BulkSaleScreen
+      t={t}
+      dashboard={dashboard}
+      companies={companies}
+      form={{ ...form, ...changes }}
+      loading={loading}
+      saving={saving}
+    />);
     expect(screen.getByRole('button', { name: saving ? t.savingSale : t.confirmSaleAndExport('TXT') }).disabled).toBe(true);
   });
 
@@ -66,11 +87,23 @@ describe('BulkSaleScreen', () => {
     const exportRow = vi.fn();
     function Screen({ currentDashboard }) {
       const [rows, setRows] = useState([]);
-      return <BulkSaleScreen t={t} dashboard={currentDashboard} categories={categories} companies={companies} form={form} setForm={() => {}}
-        rows={rows} setRows={setRows} onExportRow={exportRow} onExportAll={() => {}} />;
+      return <BulkSaleScreen
+        t={t}
+        dashboard={currentDashboard}
+        categories={categories}
+        companies={companies}
+        form={form}
+        setForm={() => {}}
+        rows={rows}
+        setRows={setRows}
+        onExportRow={exportRow}
+        onExportAll={() => {}}
+      />;
     }
     const withLegacy = { ...multiDashboard, categories: [...multiDashboard.categories, { category: 'LEGACY', available: 1, sold: 0 }] };
-    const { rerender } = render(<Screen currentDashboard={withLegacy} />);
+    const { rerender } = render(<Screen
+      currentDashboard={withLegacy}
+    />);
     fireEvent.click(screen.getByRole('button', { name: t.bulkMultiMode }));
     expect(screen.getByLabelText(t.bulkSelectCategory('500IQD')).disabled).toBe(true);
     expect(screen.getByLabelText(t.bulkSelectCategory('LEGACY')).disabled).toBe(false);
@@ -91,8 +124,10 @@ describe('BulkSaleScreen', () => {
     fireEvent.click(screen.getByLabelText(t.bulkSelectCategory('2000IQD')));
     expect(screen.getByLabelText(t.bulkQuantityForCategory('2000IQD')).disabled).toBe(true);
     expect(screen.getByRole('button', { name: t.bulkExportAll }).disabled).toBe(false);
-    rerender(<Screen currentDashboard={{ ...withLegacy, categories: withLegacy.categories.map((item) =>
-      item.category === 'EV1' ? { ...item, available: 0 } : item) }} />);
+    rerender(<Screen
+      currentDashboard={{ ...withLegacy, categories: withLegacy.categories.map((item) =>
+      item.category === 'EV1' ? { ...item, available: 0 } : item) }}
+    />);
     expect(screen.getByLabelText(t.bulkSelectCategory('1000IQD')).disabled).toBe(false);
     expect(screen.getByRole('button', { name: t.bulkExportAll }).disabled).toBe(true);
     fireEvent.click(screen.getByLabelText(t.bulkSelectCategory('1000IQD')));
@@ -148,8 +183,20 @@ describe('BulkSaleScreen', () => {
     const manage = vi.fn();
     function Screen() {
       const [rows] = useState([{ category: 'EV1', quantity: '2' }]);
-      return <BulkSaleScreen t={t} direction="ltr" dashboard={dashboard} categories={categories} companies={companies} form={{ ...form, companyId: '2' }} setForm={() => {}}
-        rows={rows} setRows={() => {}} onExportRow={() => {}} onExportAll={exportAll} onManageCompanies={manage} />;
+      return <BulkSaleScreen
+        t={t}
+        direction="ltr"
+        dashboard={dashboard}
+        categories={categories}
+        companies={companies}
+        form={{ ...form, companyId: '2' }}
+        setForm={() => {}}
+        rows={rows}
+        setRows={() => {}}
+        onExportRow={() => {}}
+        onExportAll={exportAll}
+        onManageCompanies={manage}
+      />;
     }
     render(<Screen />);
     fireEvent.click(screen.getByRole('button', { name: t.bulkMultiMode }));

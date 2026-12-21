@@ -8,8 +8,12 @@ function Example({ required = false, onSubmit = vi.fn((event) => event.preventDe
   const [value, setValue] = useState('');
   return (
     <form onSubmit={onSubmit}>
-      <label>Category<SearchableSelect t={t} required={required} value={value}
-        onChange={(event) => setValue(event.target.value)}>
+      <label>Category<SearchableSelect
+        t={t}
+        required={required}
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+      >
         <option value="">All categories</option>
         <option value="EV1">1000IQD</option>
         <option value="EV70">70000IQD</option>
@@ -38,7 +42,10 @@ it('filters labels and codes, selects with the keyboard, and can reset the filte
 
 it('rejects unselected searches even after blur and cancels them with Escape', () => {
   const submit = vi.fn((event) => event.preventDefault());
-  render(<Example required onSubmit={submit} />);
+  render(<Example
+    required
+    onSubmit={submit}
+  />);
   const input = screen.getByRole('combobox', { name: 'Category' });
   expect(input.checkValidity()).toBe(false);
   fireEvent.focus(input);

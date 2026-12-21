@@ -10,7 +10,11 @@ describe('CategoriesScreen', () => {
       { code: 'EV2', label: '2000IQD', deleted: false },
       { code: 'EV3', label: '3000IQD', deleted: true },
     ];
-    render(<CategoriesScreen t={t} language="en" categories={categories} />);
+    render(<CategoriesScreen
+      t={t}
+      language="en"
+      categories={categories}
+    />);
     const rowNumber = (label) => within(screen.getByText(label).closest('tr')).getAllByRole('cell')[0].textContent;
     expect(rowNumber('1000IQD')).toBe('1');
     expect(rowNumber('2000IQD')).toBe('2');
@@ -23,7 +27,12 @@ describe('CategoriesScreen', () => {
 
   it('creates categories with normalized codes and edits names without changing codes', async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
-    render(<CategoriesScreen t={t} language="en" categories={[{ code: 'EV70', label: '70000IQD' }]} onSave={onSave} />);
+    render(<CategoriesScreen
+      t={t}
+      language="en"
+      categories={[{ code: 'EV70', label: '70000IQD' }]}
+      onSave={onSave}
+    />);
     fireEvent.click(screen.getByRole('button', { name: t.addCategory }));
     let dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText(t.categoryCode), { target: { value: 'ev80' } });
@@ -43,7 +52,12 @@ describe('CategoriesScreen', () => {
     const onSave = vi.fn().mockRejectedValue(new Error('Category code already exists.'));
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      render(<CategoriesScreen t={t} language="en" categories={[]} onSave={onSave} />);
+      render(<CategoriesScreen
+        t={t}
+        language="en"
+        categories={[]}
+        onSave={onSave}
+      />);
       fireEvent.click(screen.getByRole('button', { name: t.addCategory }));
       fireEvent.change(screen.getByLabelText(t.categoryCode), { target: { value: 'EV70' } });
       fireEvent.change(screen.getByLabelText(t.categoryName), { target: { value: 'Name' } });
@@ -58,7 +72,12 @@ describe('CategoriesScreen', () => {
   it('confirms deletion and can restore a deleted category', async () => {
     const onSetDeleted = vi.fn().mockResolvedValue(undefined);
     const active = { code: 'EV70', label: '70000IQD', deleted: false };
-    const { rerender } = render(<CategoriesScreen t={t} language="en" categories={[active]} onSetDeleted={onSetDeleted} />);
+    const { rerender } = render(<CategoriesScreen
+      t={t}
+      language="en"
+      categories={[active]}
+      onSetDeleted={onSetDeleted}
+    />);
     fireEvent.click(screen.getByRole('button', { name: t.deleteCategory }));
     let dialog = screen.getByRole('dialog');
     expect(dialog.textContent).toContain('Existing cards and orders stay linked');
@@ -69,7 +88,12 @@ describe('CategoriesScreen', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: t.deleteCategory }));
     expect(onSetDeleted).toHaveBeenCalledWith('EV70', true);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    rerender(<CategoriesScreen t={t} language="en" categories={[{ ...active, deleted: true }]} onSetDeleted={onSetDeleted} />);
+    rerender(<CategoriesScreen
+      t={t}
+      language="en"
+      categories={[{ ...active, deleted: true }]}
+      onSetDeleted={onSetDeleted}
+    />);
     chooseOption(screen.getByLabelText(t.categoryView), t.deletedCategories);
     fireEvent.click(await screen.findByRole('button', { name: t.restoreCategory }));
     expect(onSetDeleted).toHaveBeenLastCalledWith('EV70', false);

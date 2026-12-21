@@ -12,18 +12,41 @@ export default function BulkSaleScreen({ t, direction, dashboard, categories, co
   const quantity = Number(form.quantity);
   return (
     <>
-      <PageIntro title={t.bulkSaleTitle} description={t.bulkSaleDescription} eyebrow={t.pageEyebrow} />
+      <PageIntro
+        title={t.bulkSaleTitle}
+        description={t.bulkSaleDescription}
+        eyebrow={t.pageEyebrow}
+      />
       <div className="bulk-sale-mode">
         <button type="button" className={`button ${multiple ? 'button-outline' : 'button-primary'}`} disabled={saving} aria-pressed={!multiple} onClick={() => setMultiple(false)}>{t.bulkSingleMode}</button>
         <button type="button" className={`button ${multiple ? 'button-primary' : 'button-outline'}`} disabled={saving} aria-pressed={multiple} onClick={() => setMultiple(true)}>{t.bulkMultiMode}</button>
       </div>
-      {multiple ? <MultiBulkSale t={t} direction={direction} dashboard={dashboard} categories={categories} companies={companies} form={form} setForm={setForm} rows={rows}
-        setRows={setRows} onExportRow={onExportRow} onExportAll={onExportAll}
-        onManageCompanies={onManageCompanies} saving={saving} loading={loading} /> : (
+      {multiple ? <MultiBulkSale
+        t={t}
+        direction={direction}
+        dashboard={dashboard}
+        categories={categories}
+        companies={companies}
+        form={form}
+        setForm={setForm}
+        rows={rows}
+        setRows={setRows}
+        onExportRow={onExportRow}
+        onExportAll={onExportAll}
+        onManageCompanies={onManageCompanies}
+        saving={saving}
+        loading={loading}
+      /> : (
       <form className="panel" onSubmit={onSubmit}>
         <fieldset className="form-grid bulk-sale-fields" disabled={saving}>
           <label>{t.category}
-            <SearchableSelect t={t} required disabled={saving} value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>
+            <SearchableSelect
+              t={t}
+              required
+              disabled={saving}
+              value={form.category}
+              onChange={(event) => setForm({ ...form, category: event.target.value })}
+            >
               <option value="">{t.chooseCategory}</option>
               {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{getCategoryLabel(item.category)}</option>)}
             </SearchableSelect>
@@ -32,12 +55,23 @@ export default function BulkSaleScreen({ t, direction, dashboard, categories, co
             <input required type="number" min="1" step="1" max={available} value={form.quantity} onChange={(event) => setForm({ ...form, quantity: event.target.value })} />
             <small>{t.bulkSaleAvailable(available)}</small>
           </label>
-          <CompanySelect t={t} companies={companies} value={form.companyId} disabled={saving}
-            onChange={(companyId) => setForm({ ...form, companyId })} />
+          <CompanySelect
+            t={t}
+            companies={companies}
+            value={form.companyId}
+            disabled={saving}
+            onChange={(companyId) => setForm({ ...form, companyId })}
+          />
           <label>{t.saleSource}<input value={form.source} onChange={(event) => setForm({ ...form, source: event.target.value })} placeholder={t.optionalSourcePlaceholder} /></label>
           <label>{t.saleDate}<input required type="date" value={form.saleDate} onChange={(event) => setForm({ ...form, saleDate: event.target.value })} /></label>
           <label>{t.saleExportFormat}
-            <SearchableSelect t={t} aria-label={t.saleExportFormat} disabled={saving} value={form.exportFormat} onChange={(event) => setForm({ ...form, exportFormat: event.target.value })}>
+            <SearchableSelect
+              t={t}
+              aria-label={t.saleExportFormat}
+              disabled={saving}
+              value={form.exportFormat}
+              onChange={(event) => setForm({ ...form, exportFormat: event.target.value })}
+            >
               <option value="txt">TXT</option><option value="pdf">PDF</option>
             </SearchableSelect>
           </label>
