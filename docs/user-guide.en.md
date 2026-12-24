@@ -31,6 +31,8 @@ Use **Sign out** in the top bar to return to the login screen. Confirming clears
 
 On Windows, a fresh installation starts with an empty local database. To update an existing installation, first use **Backup** and store the backup safely, close the app, then run the newer installer under the same Windows account without uninstalling the app or resetting its data. The installer and database use separate locations, so an update preserves the existing database. Updates are manual; each release must have a newer version. The installer is unsigned and Windows may display a security warning.
 
+The custom Windows 0.1.14 installer asks for its installation password before installing or updating. This password is separate from the app's sign-in password. The installer check can be bypassed and does not encrypt the app or its data. A standard build using `npm run dist:win` does not include this custom check.
+
 To build packages from the project:
 
 - Windows (64-bit NSIS installer): `npm run dist:win`
