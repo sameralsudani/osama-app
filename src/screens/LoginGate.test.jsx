@@ -13,6 +13,7 @@ it('requires the recovery code to be saved and matching passwords before setup',
     getLoginStatus: vi.fn().mockResolvedValue({ configured: false, authenticated: false }),
     prepareLoginSetup: vi.fn().mockResolvedValue('AAAAAAAA-BBBBBBBB-CCCCCCCC-DDDDDDDD-EEEEEEEE-FFFFFFFF'),
     setupLogin,
+    getLicenseStatus: vi.fn().mockResolvedValue({ blocked: false, expiresAt: '2027-01-25T00:00:00.000Z' }),
   });
   render(<LoginGate />);
   fireEvent.click(await screen.findByRole('button', { name: t.loginStartSetup }));
@@ -39,6 +40,7 @@ it('keeps the app locked on a login error and supports password recovery', async
     getLoginStatus: vi.fn().mockResolvedValue({ configured: true, authenticated: false }),
     login,
     recoverLogin,
+    getLicenseStatus: vi.fn().mockResolvedValue({ blocked: false, expiresAt: '2027-01-25T00:00:00.000Z' }),
   });
   try {
     render(<LoginGate />);

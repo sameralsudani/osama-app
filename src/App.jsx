@@ -66,7 +66,7 @@ const encodeBase64 = (value) => {
   return btoa(binary);
 };
 
-function App({ initialLanguage = 'ar', onLogout }) {
+function App({ initialLanguage = 'ar', onLogout, licenseStatus }) {
   const [language, setLanguage] = useState(initialLanguage);
   const t = messages[language];
   const direction = language === 'ar' ? 'rtl' : 'ltr';
@@ -1245,6 +1245,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
               onOpenSale: (id) => { setActivePage('sales'); openSaleDetails(id); },
             },
             dataManagement: {
+              licenseStatus,
               t,
               disabled: backingUp || restoring || resetting || configuringBackup || automaticBackup?.running,
               backingUp,

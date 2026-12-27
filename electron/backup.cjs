@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const Database = require('better-sqlite3');
 const { CATEGORY_SCHEMA } = require('./category-schema.cjs');
 const { migrateCompanies } = require('./company-schema.cjs');
+const { ORDER_DELETION_REPORT_SCHEMA } = require('./order-deletion-schema.cjs');
 
 const REQUIRED_TABLES = {
   cards: ['id', 'serial', 'pin', 'category', 'expires_on', 'batch', 'source', 'supplier', 'status', 'sale_id', 'order_id', 'supplier_id', 'imported_at'],
@@ -14,7 +15,7 @@ const REQUIRED_TABLES = {
   batch_sequences: ['batch_date', 'last_sequence'],
 };
 
-function validateBackup(db, current, { allowLegacyOrderTimestamp = false, allowLegacyCategories = false, allowLegacyCompanies = false, allowLegacySaleCardIndex = false } = {}) {
+function validateBackup(db, current, { allowLegacyOrderTimestamp = false, allowLegacyCategories = false, allowLegacyCompanies = false, allowLegacySaleCardIndex = false, allowLegacyDeletionReports = false } = {}) {
   if (db.pragma('integrity_check', { simple: true }) !== 'ok') throw new Error('Backup database failed its integrity check.');
   if (db.pragma('foreign_key_check').length) throw new Error('Backup database has invalid relationships.');
   for (const [table, columns] of Object.entries(REQUIRED_TABLES)) {
@@ -50,6 +51,10 @@ function validateBackup(db, current, { allowLegacyOrderTimestamp = false, allowL
   };
   const backupSchema = schema(db);
   const currentSchema = schema(current);
+  if (allowLegacyDeletionReports && !backupSchema.some((object) => object.name === 'order_deletion_reports')) {
+    const index = currentSchema.findIndex((object) => object.name === 'order_deletion_reports' && object.type === 'table');
+    if (index !== -1) currentSchema.splice(index, 1);
+  }
   if (allowLegacySaleCardIndex && !backupSchema.some((object) => object.type === 'index' && object.name === 'idx_sale_cards_card')) {
     const index = currentSchema.findIndex((object) => object.type === 'index' && object.name === 'idx_sale_cards_card');
     if (index !== -1) currentSchema.splice(index, 1);
@@ -145,11 +150,12 @@ async function restoreBackup(database, databasePath, selectedPath, safetyDirecto
     staged = new Database(stagedPath, { fileMustExist: true });
     const currentPageSize = new Database(databasePath, { readonly: true, fileMustExist: true });
     try {
-      validateBackup(staged, currentPageSize, { allowLegacyOrderTimestamp: true, allowLegacyCategories: true, allowLegacyCompanies: true, allowLegacySaleCardIndex: true });
+      validateBackup(staged, currentPageSize, { allowLegacyOrderTimestamp: true, allowLegacyCategories: true, allowLegacyCompanies: true, allowLegacySaleCardIndex: true, allowLegacyDeletionReports: true });
       if (!staged.pragma('table_info(supplier_orders)').some((column) => column.name === 'created_at_utc')) {
         staged.exec('ALTER TABLE supplier_orders ADD COLUMN created_at_utc TEXT');
       }
       staged.exec(CATEGORY_SCHEMA);
+      staged.exec(ORDER_DELETION_REPORT_SCHEMA);
       migrateCompanies(staged);
       staged.exec('CREATE INDEX IF NOT EXISTS idx_sale_cards_card ON sale_cards(card_id)');
       validateBackup(staged, currentPageSize);

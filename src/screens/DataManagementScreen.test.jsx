@@ -23,13 +23,15 @@ describe('Data management', () => {
       backupDatabase, restoreDatabase, resetDatabase,
     });
     const ar = messages.ar;
-    const { container } = render(<App />);
+    const { container } = render(<App licenseStatus={{ blocked: false, expiresAt: '2027-01-25T00:00:00.000Z' }} />);
     const tab = await screen.findByRole('button', { name: ar.navDataManagement });
     expect(container.querySelector('.main-nav').lastElementChild).toBe(tab);
     expect(screen.queryByRole('button', { name: ar.backupDatabase })).toBeNull();
     expect(screen.queryByRole('button', { name: ar.restoreDatabase })).toBeNull();
     expect(screen.queryByRole('button', { name: ar.resetDatabase })).toBeNull();
     fireEvent.click(tab);
+    expect(screen.getByText(ar.licenseReinstall)).toBeTruthy();
+    expect(within(screen.getByText(ar.licenseReinstall).closest('section')).queryByRole('textbox')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: ar.backupDatabase }));
     expect(backupDatabase).toHaveBeenCalledOnce();
     expect(screen.getByRole('button', { name: ar.backingUp }).disabled).toBe(true);

@@ -31,7 +31,7 @@ Use **Sign out** in the top bar to return to the login screen. Confirming clears
 
 On Windows, a fresh installation starts with an empty local database. To update an existing installation, first use **Backup** and store the backup safely, close the app, then run the newer installer under the same Windows account without uninstalling the app or resetting its data. The installer and database use separate locations, so an update preserves the existing database. Updates are manual; each release must have a newer version. The installer is unsigned and Windows may display a security warning.
 
-The custom Windows 0.1.14 installer asks for its installation password before installing or updating. This password is separate from the app's sign-in password. The installer check can be bypassed and does not encrypt the app or its data. A standard build using `npm run dist:win` does not include this custom check.
+The protected Windows 0.1.16 installer uses a native Windows password screen, without PowerShell, before installing or updating. This password is separate from the app's sign-in password. Incorrect passwords and cancellation stop installation; silent installation is blocked. The installer check can be bypassed and does not encrypt the app or its data. A standard build using `npm run dist:win` does not include this custom check. See [protected installer build instructions](protected-windows-installer.md).
 
 To build packages from the project:
 
@@ -223,3 +223,15 @@ Search supports serial number, PIN, Card ID, and Print ID. Identifier ranges are
 - **Some rows were not imported:** Make sure the file contains a supported card format and valid serial number, PIN, and category.
 - **Duplicate cards were skipped:** The app does not add a serial number already in the database; check the duplicate count in the import result.
 - **An export was not saved:** Choose a destination in the system dialog. Cancelling the dialog cancels the export.
+
+## 11. Activation and renewal
+
+Starting with the protected Windows version 0.1.16, each successful installation starts **30 days** of access (exactly 30 × 24 hours), even if you sign in later. **Data management** shows the expiry date. No Activation ID or renewal file is needed.
+
+For another 30 days, make a backup, close the app, and run **the same installer using the same installation password** under the same Windows account. Reinstall the application only: **do not uninstall it or reset its data**. Existing cards, sales, orders, companies, login, and backup settings stay separate from the application files and are retained. Reinstalling before expiry also starts another 30 days.
+
+At expiry, normal inventory, sales, and reporting access is blocked. Your saved data is not deleted. After signing in, you can still make a SQLite backup, export all saved business data as JSON, or sign out. The JSON export contains full card PINs and sale/deletion history; keep it private. JSON is a readable data export, not a restorable SQLite backup; use the backup button for restoration.
+
+App restarts, later sign-ins, resetting data, and restoring backups do not restart the period; only a successful installation does. The installer records its date separately from SQLite, and the app protects its expiry/clock state using the operating system. Missing or invalid installation settings block normal access but leave backup/export available. New Windows accounts use separate data folders. Keep backups safe: reinstalling cannot protect against device failure or existing data corruption.
+
+Keep the computer clock correct. Moving it backward by more than five minutes compared with its last recorded time blocks normal access until corrected. This is offline, tamperable control; the installation password controls ordinary reinstallation, not an administrator who can modify the app or its files.

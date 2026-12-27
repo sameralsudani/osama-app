@@ -43,6 +43,7 @@ it('confirms logout, preserves the app on failure, and requires sign-in again', 
   const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.stubGlobal('cardApp', {
     getLoginStatus: vi.fn().mockResolvedValue({ configured: true, authenticated: true }),
+    getLicenseStatus: vi.fn().mockResolvedValue({ blocked: false, expiresAt: '2027-01-25T00:00:00.000Z' }),
     logout, login,
     getDashboard: vi.fn().mockResolvedValue(dashboard),
     listCards: vi.fn().mockResolvedValue({ cards: [], total: 0 }),

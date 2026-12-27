@@ -8,6 +8,7 @@ const { buildCardPdfHtml } = require('./card-pdf.cjs');
 const { formatCardTxt, formatLocalDateTime, txtFileName } = require('./card-txt.mjs');
 const { createEncryptedZip } = require('./secure-zip.cjs');
 const { createLocalAuth } = require('./local-auth.cjs');
+const { createLicenseManager } = require('./license.cjs');
 
 let mainWindow;
 let database;
@@ -22,6 +23,24 @@ let bulkExportInProgress = false;
 let localAuth;
 let authenticated = false;
 let windowSession = 0;
+let license;
+
+async function licenseStatus(activate = false) {
+  try {
+    return await (activate ? license.activate() : license.status());
+  } catch (error) {
+    console.error('Unable to access activation settings:', error);
+    return { activated: false, blocked: true, reason: 'storage', expiresAt: null, error: error.message };
+  }
+}
+
+async function requireLicense() {
+  const status = await licenseStatus();
+  if (status.blocked) {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('license:status', status);
+    throw new Error('App access has expired or activation is unavailable. Reinstall the app or export your data.');
+  }
+}
 
 function requireSecureStorage() {
   if (!safeStorage?.isEncryptionAvailable() ||
@@ -135,6 +154,7 @@ function registerHandlers() {
     await action();
     if (session !== windowSession) throw new Error('The login window was closed. Sign in again.');
     authenticated = true;
+    await licenseStatus(true);
   };
   ipcMain.handle('auth:setup', async (_event, password, code) => {
     await completeLogin(() => localAuth.setup(password, code));
@@ -164,10 +184,25 @@ function registerHandlers() {
     if (resetInProgress) throw new Error('A database reset is in progress.');
     activeOperations += 1;
     try {
+      if (!['license:status', 'license:export-data', 'database:backup',
+        'database:automatic-backup-status', 'database:configure-automatic-backup'].includes(channel)) {
+        await requireLicense();
+      }
       return await handler(...args);
     } finally {
       activeOperations -= 1;
     }
+  });
+  handle('license:status', () => licenseStatus());
+  handle('license:export-data', async () => {
+    const selection = await dialog.showSaveDialog(mainWindow, {
+      defaultPath: `CardFlow-data-${new Date().toISOString().slice(0, 10)}.json`,
+      filters: [{ name: 'JSON data export', extensions: ['json'] }],
+    });
+    if (selection.canceled) return { canceled: true };
+    if (!selection.filePath) throw new Error('Select an export file.');
+    await fs.writeFile(selection.filePath, JSON.stringify(database.exportData(), null, 2), { mode: 0o600 });
+    return { canceled: false, filePath: selection.filePath };
   });
   handle('cards:dashboard', () => database.getDashboard());
   handle('cards:list', (_event, filters) => database.listCards(filters));
@@ -340,6 +375,7 @@ function registerHandlers() {
     if (!['ar', 'en'].includes(language)) throw new Error('Invalid application language.');
     restoreInProgress = true;
     try {
+      await requireLicense();
       const selection = await dialog.showOpenDialog(mainWindow, {
         properties: ['openFile'],
         filters: [{ name: 'SQLite', extensions: ['sqlite', 'db'] }],
@@ -412,6 +448,7 @@ function registerHandlers() {
     resetInProgress = true;
     const english = language === 'en';
     try {
+      await requireLicense();
       const confirmation = await dialog.showMessageBox(mainWindow, {
         type: 'warning',
         title: english ? 'Reset all data' : 'إعادة تعيين جميع البيانات',
@@ -544,6 +581,12 @@ if (!app.requestSingleInstanceLock()) {
     }
     database = createDatabase(path.join(app.getPath('userData'), 'cards.sqlite'));
     localAuth = createLocalAuth(path.join(app.getPath('userData'), 'login.json'));
+    license = createLicenseManager({
+      filePath: path.join(app.getPath('userData'), 'activation.dat'),
+      installationPath: app.isPackaged && process.platform === 'win32'
+        ? path.join(process.resourcesPath, 'installation.dat') : null,
+      storage: safeStorage,
+    });
     automaticBackup = createAutomaticBackupManager(database, path.join(app.getPath('userData'), 'automatic-backup-settings.json'));
     try {
       await automaticBackup.load();

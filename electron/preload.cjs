@@ -8,6 +8,13 @@ contextBridge.exposeInMainWorld('cardApp', {
   login: (password) => ipcRenderer.invoke('auth:login', password),
   recoverLogin: (code, password) => ipcRenderer.invoke('auth:recover', code, password),
   logout: () => ipcRenderer.invoke('auth:logout'),
+  getLicenseStatus: () => ipcRenderer.invoke('license:status'),
+  exportLicenseData: () => ipcRenderer.invoke('license:export-data'),
+  onLicenseStatus: (listener) => {
+    const handler = (_event, status) => listener(status);
+    ipcRenderer.on('license:status', handler);
+    return () => ipcRenderer.removeListener('license:status', handler);
+  },
   copyIdentifier: (identifier) => ipcRenderer.invoke('clipboard:copy-identifier', identifier),
   getDashboard: () => ipcRenderer.invoke('cards:dashboard'),
   listCards: (filters) => ipcRenderer.invoke('cards:list', filters),

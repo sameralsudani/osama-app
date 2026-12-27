@@ -131,11 +131,12 @@ test('company links survive backup and legacy backup migration rejects partial s
     legacy.close();
     await assert.rejects(restoreBackup(database, databasePath, backupPath, path.join(directory, 'safety')), /schema differs/);
     const older = new Database(backupPath);
-    older.exec('DROP TABLE companies; DROP TABLE category_overrides; DROP TABLE deleted_categories; ALTER TABLE supplier_orders DROP COLUMN created_at_utc');
+    older.exec('DROP TABLE companies; DROP TABLE category_overrides; DROP TABLE deleted_categories; DROP TABLE order_deletion_reports; ALTER TABLE supplier_orders DROP COLUMN created_at_utc');
     older.close();
     await restoreBackup(database, databasePath, backupPath, path.join(directory, 'safety'));
     assert.equal(database.listCompanies()[0].name, 'Buyer');
     assert.equal(database.getSaleCards(1).sale.company, 'Buyer');
+    assert.deepEqual(database.listOrderDeletionReports(), []);
     const original = new Database(backupPath, { readonly: true });
     try {
       assert.equal(original.prepare("SELECT name FROM sqlite_master WHERE name = 'companies'").get(), undefined);

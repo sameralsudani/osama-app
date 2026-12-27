@@ -8,11 +8,114 @@ const { createRequire } = require('node:module');
 const { createDatabase } = require('./database.cjs');
 const { createBackup, restoreBackup } = require('./backup.cjs');
 const Database = require('better-sqlite3');
+const activationStorage = {
+  isEncryptionAvailable: () => true,
+  getSelectedStorageBackend: () => 'test',
+  encryptString: (text) => Buffer.from(`protected:${text}`),
+  decryptString: (value) => {
+    if (!value.toString().startsWith('protected:')) throw new Error('Invalid protected data.');
+    return value.toString().slice(10);
+  },
+};
 
 async function configureLogin(handlers) {
   const code = await handlers.get('auth:prepare')();
   await handlers.get('auth:setup')(null, 'test password', code);
 }
+
+test('expiry permits backup/export and reinstalling restores access without changing data or login', async () => {
+  const { createLicenseManager } = require('./license.cjs');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'card-license-ipc-'));
+  const db = createDatabase(path.join(directory, 'cards.sqlite'));
+  const start = Date.UTC(2026, 11, 26);
+  let time = start;
+  const installationPath = path.join(directory, 'installation.dat');
+  const install = (installedAt) => fs.writeFileSync(installationPath, ((BigInt(installedAt) + 11644473600000n) * 10000n).toString(16).padStart(16, '0'));
+  let resolveReady;
+  const ready = new Promise((resolve) => { resolveReady = resolve; });
+  const handlers = new Map();
+  const messages = [];
+  class Window {
+    constructor() {
+      this.webContents = { setWindowOpenHandler() {}, send: (...args) => messages.push(args) };
+      resolveReady();
+    }
+    on() {}
+    isDestroyed() { return false; }
+    loadFile() {}
+    reload() {}
+    static getAllWindows() { return []; }
+  }
+  const mainPath = path.join(__dirname, 'main.cjs');
+  const mainRequire = createRequire(mainPath);
+  const electron = {
+    app: { isPackaged: true, requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(),
+      on() {}, setName() {}, getPath: () => directory },
+    safeStorage: activationStorage,
+    BrowserWindow: Window,
+    ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
+    dialog: {
+      showOpenDialog: async () => ({ canceled: false, filePaths: [directory] }),
+      showSaveDialog: async () => ({ canceled: false, filePath: path.join(directory, 'data.json') }),
+      showMessageBox: async () => ({ response: 1 }),
+    },
+  };
+  try {
+    install(start);
+    db.importCards([{ serial: '12345678901', pin: '01234567890123', category: 'EV1' }]);
+    const buyer = db.saveCompany({ name: 'Existing buyer' });
+    db.recordSale({ cardIds: [1], companyId: buyer.id, saleDate: '2026-12-26' });
+    const salesBeforeReinstall = db.listSales();
+    const ordersBeforeReinstall = db.listOrders();
+    vm.runInNewContext(fs.readFileSync(mainPath, 'utf8'), {
+      require: (id) => {
+        if (id === 'electron') return electron;
+        if (id === './database.cjs') return { createDatabase: () => db };
+        if (id === './license.cjs') return { createLicenseManager: (options) =>
+          createLicenseManager({ ...options, installationPath, now: () => time }) };
+        return mainRequire(id);
+      },
+      __dirname, process, Buffer, console, setInterval: () => 1, clearInterval() {},
+    }, { filename: mainPath });
+    await ready;
+    await assert.rejects(handlers.get('license:status')(null), /Sign in/);
+    await configureLogin(handlers);
+    const loginBeforeReinstall = fs.readFileSync(path.join(directory, 'login.json'));
+    const active = await handlers.get('license:status')(null);
+    assert.equal(active.blocked, false);
+    assert.equal((await handlers.get('cards:dashboard')(null)).total, 1);
+    time = start + 30 * 24 * 60 * 60 * 1000;
+    await assert.rejects(handlers.get('cards:dashboard')(null), /expired/);
+    await assert.rejects(handlers.get('cards:import')(null, [], {}), /expired/);
+    await assert.rejects(handlers.get('database:restore')(null, 'en'), /expired/);
+    await assert.rejects(handlers.get('database:reset')(null, 'en'), /expired/);
+    assert.equal((await handlers.get('license:status')(null)).reason, 'expired');
+    assert.ok(messages.some(([channel, status]) => channel === 'license:status' && status.blocked));
+    const backup = await handlers.get('database:backup')(null);
+    assert.ok(fs.existsSync(backup.filePath));
+    const exported = await handlers.get('license:export-data')(null);
+    assert.equal(JSON.parse(fs.readFileSync(exported.filePath, 'utf8')).cards[0].serial, '12345678901');
+    assert.equal(handlers.has('license:renew'), false);
+    install(time);
+    const reinstalled = await handlers.get('license:status')(null);
+    assert.equal(reinstalled.blocked, false);
+    assert.equal(Date.parse(reinstalled.expiresAt), time + 30 * 24 * 60 * 60 * 1000);
+    assert.equal((await handlers.get('auth:status')()).authenticated, true);
+    assert.ok(fs.readFileSync(path.join(directory, 'login.json')).equals(loginBeforeReinstall));
+    await handlers.get('auth:login')(null, 'test password');
+    assert.equal((await handlers.get('cards:dashboard')(null)).total, 1);
+    assert.equal(db.listCards().cards[0].pin, '01234567890123');
+    assert.deepEqual(db.listSales(), salesBeforeReinstall);
+    assert.deepEqual(db.listOrders(), ordersBeforeReinstall);
+    assert.equal(db.listCompanies()[0].name, 'Existing buyer');
+    await handlers.get('database:reset')(null, 'en');
+    assert.equal((await handlers.get('license:status')(null)).expiresAt, reinstalled.expiresAt);
+    assert.equal(db.getDashboard().total, 0);
+  } finally {
+    db.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 test('restore IPC cancels safely, blocks conflicting operations, and restarts after success', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'card-restore-ipc-'));
@@ -60,6 +163,7 @@ test('restore IPC cancels safely, blocks conflicting operations, and restarts af
     };
     const electron = {
       app,
+      safeStorage: activationStorage,
       BrowserWindow: Window,
       ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
       clipboard: { writeText: (value) => {
@@ -139,8 +243,11 @@ test('restore IPC cancels safely, blocks conflicting operations, and restarts af
     assert.ok(fs.existsSync(configured.status.lastBackupPath));
     assert.equal(configured.status.directory, directory);
     let cancelPicker;
-    openDialog = () => new Promise((resolve) => { cancelPicker = resolve; });
+    let pickerOpened;
+    const picker = new Promise((resolve) => { pickerOpened = resolve; });
+    openDialog = () => new Promise((resolve) => { cancelPicker = resolve; pickerOpened(); });
     const pending = restore(null, 'en');
+    await picker;
     await assert.rejects(handlers.get('cards:dashboard')(null), /restore is in progress/);
     await assert.rejects(restore(null, 'en'), /already in progress/);
     cancelPicker({ canceled: true, filePaths: [] });
@@ -152,10 +259,14 @@ test('restore IPC cancels safely, blocks conflicting operations, and restarts af
     assert.equal((await handlers.get('cards:dashboard')(null)).total, 2);
     assert.equal(relaunches, 0);
 
+    const activationBeforeRestore = await handlers.get('license:status')(null);
     confirmation = 1;
     assert.equal((await restore(null, 'en')).canceled, false);
     assert.equal(relaunches, 1);
     assert.equal(exits, 1);
+    const activationAfterRestore = await handlers.get('license:status')(null);
+    assert.equal(activationAfterRestore.installedAt, activationBeforeRestore.installedAt);
+    assert.equal(activationAfterRestore.expiresAt, activationBeforeRestore.expiresAt);
     const safetyPath = fs.readdirSync(path.join(directory, 'restore-safety-backups'))
       .find((name) => name.endsWith('.sqlite'));
     assert.ok(safetyPath);
@@ -203,6 +314,7 @@ test('reset IPC requires confirmation and a verified backup, preserves settings,
     };
     const electron = {
       app, BrowserWindow: Window,
+      safeStorage: activationStorage,
       ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
       dialog: {
         showOpenDialog: async () => ({ canceled: false, filePaths: [directory] }),
@@ -231,8 +343,11 @@ test('reset IPC requires confirmation and a verified backup, preserves settings,
     const automaticBackupPath = configured.status.lastBackupPath;
     const reset = handlers.get('database:reset');
     let finishConfirmation;
-    deferredConfirmation = (resolve) => { finishConfirmation = resolve; };
+    let confirmationOpened;
+    const opened = new Promise((resolve) => { confirmationOpened = resolve; });
+    deferredConfirmation = (resolve) => { finishConfirmation = resolve; confirmationOpened(); };
     const pending = reset(null, 'en');
+    await opened;
     assert.equal(dialogs.at(-1).defaultId, 0);
     assert.equal(dialogs.at(-1).cancelId, 0);
     await assert.rejects(handlers.get('cards:dashboard')(null), /reset is in progress/);
@@ -339,6 +454,7 @@ test('batch exports cancel safely, validate stock atomically, and handle ZIP and
         if (id === 'electron') return electron;
         if (id === './database.cjs') return { createDatabase: () => database };
         if (id === 'node:fs/promises') return {
+          ...fs.promises,
           writeFile: (...args) => fs.promises.writeFile(...args),
         };
         if (id === './automatic-backup.cjs') return {
@@ -370,7 +486,7 @@ test('batch exports cancel safely, validate stock atomically, and handle ZIP and
     await assert.rejects(saveCompany(null, { id: company.id, name: 'Buyer', pin: '12345' }), /exactly 6 digits/);
     await assert.rejects(saveCompany(null, { id: company.id, name: 'Buyer', pin: '12ab56' }), /exactly 6 digits/);
     encryptionAvailable = false;
-    await assert.rejects(saveCompany(null, { id: company.id, name: 'Buyer', pin: '001234' }), /Secure PIN storage/);
+    await assert.rejects(saveCompany(null, { id: company.id, name: 'Buyer', pin: '001234' }), /activation is unavailable/);
     encryptionAvailable = true;
     await saveCompany(null, { id: company.id, name: 'Buyer', pin: '001234' });
     assert.equal(database.listCompanies()[0].hasZipPin, true);
@@ -497,6 +613,7 @@ test('PDF export and sale printing use receipt pages and reject invalid output',
   };
   const electron = {
     app, BrowserWindow: Window,
+    safeStorage: activationStorage,
     ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
     dialog: { showSaveDialog: async () => ({ canceled: false, filePath: '/receipt.pdf' }) },
   };
@@ -506,7 +623,10 @@ test('PDF export and sale printing use receipt pages and reject invalid output',
     require: (id) => {
       if (id === 'electron') return electron;
       if (id === './local-auth.cjs') return { createLocalAuth: () => ({ login: async () => {} }) };
-      if (id === 'node:fs/promises') return { writeFile: async (...args) => writes.push(args) };
+      if (id === './license.cjs') return { createLicenseManager: () => ({
+        activate: async () => ({ blocked: false }), status: async () => ({ blocked: false }),
+      }) };
+      if (id === 'node:fs/promises') return { ...fs.promises, writeFile: async (...args) => writes.push(args) };
       if (id === './database.cjs') return {
         createDatabase: () => ({
           listCategories: () => [{ code: 'EV5', label: 'Custom 5' }, { code: 'EV10', label: '10000IQD' }],

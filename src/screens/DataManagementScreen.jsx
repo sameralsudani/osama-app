@@ -1,7 +1,7 @@
 import { FiDownload, FiTrash2, FiUploadCloud } from 'react-icons/fi';
 import { PageIntro, SectionHeading } from '../components/PageHeadings.jsx';
 
-export default function DataManagementScreen({ t, disabled, backingUp, restoring, resetting, onBackup, onRestore, onReset }) {
+export default function DataManagementScreen({ t, disabled, backingUp, restoring, resetting, onBackup, onRestore, onReset, licenseStatus }) {
   return (
     <>
       <PageIntro
@@ -9,6 +9,11 @@ export default function DataManagementScreen({ t, disabled, backingUp, restoring
         description={t.dataManagementDescription}
         eyebrow={t.pageEyebrow}
       />
+      {licenseStatus && <section className="panel">
+        <SectionHeading title={t.licenseTitle} subtitle={t.licenseOfflineNote} />
+        <p>{t.licenseExpires}: <bdi>{licenseStatus.expiresAt}</bdi></p>
+        <p>{t.licenseReinstall}</p>
+      </section>}
       <section className="panel">
         <SectionHeading
           title={t.dataBackupTitle}

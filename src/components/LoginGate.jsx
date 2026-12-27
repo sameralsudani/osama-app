@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import App from '../App.jsx';
 import { getNextLanguage, localizeError, messages } from '../i18n.js';
+import LicenseGate from './LicenseGate.jsx';
 
 export default function LoginGate() {
   const [language, setLanguage] = useState('ar');
@@ -35,9 +36,7 @@ export default function LoginGate() {
     return () => { active = false; };
   }, [attempt, language, t]);
 
-  if (!window.cardApp || status?.authenticated) return <App
-    initialLanguage={language}
-    onLogout={(currentLanguage) => {
+  const onLogout = (currentLanguage) => {
     setLanguage(currentLanguage);
     setMode('login');
     setPassword('');
@@ -46,8 +45,11 @@ export default function LoginGate() {
     setSavedCode(false);
     setError('');
     setStatus({ configured: true, authenticated: false });
-  }}
-  />;
+  };
+  if (!window.cardApp) return <App initialLanguage={language} onLogout={onLogout} />;
+  if (status?.authenticated) return <LicenseGate initialLanguage={language} onLogout={onLogout}>
+    {(licenseProps) => <App initialLanguage={language} onLogout={onLogout} {...licenseProps} />}
+  </LicenseGate>;
 
   const resetFields = () => {
     setPassword('');

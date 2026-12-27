@@ -2,6 +2,7 @@ const Database = require('better-sqlite3');
 const categoryTags = require('./assets/category-tags.json');
 const { CATEGORY_SCHEMA } = require('./category-schema.cjs');
 const { migrateCompanies } = require('./company-schema.cjs');
+const { ORDER_DELETION_REPORT_SCHEMA } = require('./order-deletion-schema.cjs');
 
 const CARD_ID_SQL = "'CARD-' || printf('%08d', c.id)";
 const CARD_SOURCE_SQL = "COALESCE(sp.name, NULLIF(c.supplier, ''), c.source)";
@@ -96,20 +97,7 @@ function createDatabase(databasePath) {
       created_at_utc TEXT
     );
 
-    CREATE TABLE IF NOT EXISTS order_deletion_reports (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      order_id INTEGER NOT NULL UNIQUE,
-      order_number TEXT NOT NULL,
-      supplier TEXT NOT NULL,
-      category TEXT NOT NULL,
-      quantity INTEGER NOT NULL,
-      order_date TEXT NOT NULL,
-      batch TEXT NOT NULL,
-      status TEXT NOT NULL,
-      deleted_at TEXT NOT NULL,
-      deleted_card_count INTEGER NOT NULL,
-      cards_json TEXT NOT NULL
-    );
+    ${ORDER_DELETION_REPORT_SCHEMA}
 
     CREATE TABLE IF NOT EXISTS cards (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -963,6 +951,18 @@ function createDatabase(databasePath) {
     backup: (destination) => db.backup(destination),
     resetData: () => resetData.immediate(),
     getDashboard,
+    exportData: () => ({
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      cards: db.prepare('SELECT * FROM cards ORDER BY id').all(),
+      sales: listSales({ includeCardGroups: true }),
+      saleCards: db.prepare('SELECT * FROM sale_cards ORDER BY sale_id, card_id').all(),
+      orders: listOrders(),
+      companies: listCompanies(),
+      suppliers: listSuppliers(),
+      categories: listCategories(),
+      orderDeletionReports: listOrderDeletionReports().map(({ id }) => getOrderDeletionReport(id)),
+    }),
     getCardsByIds,
     getSaleCards,
     getOrderCards: (orderId, pagination = {}) => {
