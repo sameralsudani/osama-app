@@ -18,7 +18,7 @@ function props() {
       selectedSale: 1, setSelectedSale: vi.fn(), selectedSaleRecord: sales[0],
       saleCategories: ['EV1', 'EV2'], saleCategory: 'EV1', setSaleCategory: vi.fn(), visibleSaleCards: cards,
     },
-    openSaleDetails: vi.fn(), saveCardsFile: vi.fn(), printSaleCards: vi.fn(),
+    openSaleDetails: vi.fn(), onReturnPrint: vi.fn(), saveCardsFile: vi.fn(), printSaleCards: vi.fn(),
   };
 }
 
@@ -48,6 +48,18 @@ describe('SalesScreen', () => {
     expect(p.saveCardsFile).toHaveBeenCalledWith('csv', cards, sales[0]);
     expect(p.printSaleCards).toHaveBeenCalledWith(sales[0], 'EV1');
     expect(p.details.setSelectedSale).toHaveBeenCalledWith(null);
+  });
+
+  it('offers a print-level return action from each sale row', () => {
+    const p = props();
+    p.details.selectedSale = null;
+    p.details.selectedSaleRecord = null;
+    render(<SalesScreen
+      {...p}
+    />);
+    const saleRow = screen.getByText('PRINT-2').closest('tr');
+    fireEvent.click(within(saleRow).getByRole('button', { name: t.returnAllPrintCardsFor('PRINT-2') }));
+    expect(p.onReturnPrint).toHaveBeenCalledWith(sales[1]);
   });
 
   it('shows the selected sale buyer separately from the supplier on screen and in the printed list', () => {
@@ -290,5 +302,35 @@ describe('SalesScreen', () => {
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: ar.printCards }));
     expect(await within(dialog).findByText(/Printer unavailable/)).toBeTruthy();
+  });
+
+  it('previews and confirms returning all still-sold cards for a print from the sales list', async () => {
+    const ar = messages.ar;
+    const matches = [{ id: 1, saleId: 1 }, { id: 2, saleId: 1 }];
+    const listCards = vi.fn().mockImplementation(({ returnRange }) => Promise.resolve(
+      returnRange ? { cards: [], total: matches.length, returnMatches: matches } : { cards: [], total: 0 }
+    ));
+    const returnCardsByRange = vi.fn().mockResolvedValue({ count: matches.length });
+    vi.stubGlobal('cardApp', {
+      getDashboard: vi.fn().mockResolvedValue(dashboard),
+      listCards,
+      listSales: vi.fn().mockResolvedValue(sales),
+      listCategories: vi.fn().mockResolvedValue(categories),
+      listCompanies: vi.fn().mockResolvedValue([]),
+      getAutomaticBackupStatus: vi.fn().mockResolvedValue(null),
+      getVersion: vi.fn().mockResolvedValue('1.0.0'),
+      returnCardsByRange,
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: ar.navSales }));
+    const saleRow = (await screen.findByText('PRINT-1')).closest('tr');
+    fireEvent.click(within(saleRow).getByRole('button', { name: ar.returnAllPrintCardsFor('PRINT-1') }));
+    const dialog = await screen.findByRole('dialog', { name: ar.bulkReturnTitle });
+    expect(within(dialog).getByText(ar.printIdReturnConfirmation(2, 'PRINT-1'))).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: ar.confirmReturn }));
+    await waitFor(() => expect(returnCardsByRange).toHaveBeenCalledWith({
+      range: { type: 'printId', from: 'PRINT-1', to: 'PRINT-1' },
+      matches,
+    }));
   });
 });

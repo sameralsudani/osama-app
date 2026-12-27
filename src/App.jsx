@@ -170,6 +170,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
   const [returnIds, setReturnIds] = useState([]);
   const [bulkReturnOpen, setBulkReturnOpen] = useState(false);
   const [savingBulkReturn, setSavingBulkReturn] = useState(false);
+  const [preparingPrintReturn, setPreparingPrintReturn] = useState(false);
   const rangeReturnMode = returnMethod !== 'selection';
   const isBulkReturn = activePage === 'bulkReturn';
   const cardQuery = isBulkReturn ? returnFilters.query : search;
@@ -1032,6 +1033,31 @@ function App({ initialLanguage = 'ar', onLogout }) {
     }
   };
 
+  const preparePrintReturn = async (sale) => {
+    if (preparingPrintReturn || savingBulkReturn || !sale?.fileNumber) return;
+    setPreparingPrintReturn(true);
+    setNotice(null);
+    const range = { type: 'printId', from: sale.fileNumber, to: sale.fileNumber };
+    try {
+      if (typeof window.cardApp?.listCards !== 'function' || typeof window.cardApp.returnCardsByRange !== 'function') {
+        throw new Error(t.bulkReturnRestart);
+      }
+      const result = await window.cardApp.listCards({ status: 'sold', limit: 1, offset: 0, returnRange: range });
+      if (!Array.isArray(result?.returnMatches)) throw new Error(t.bulkReturnRestart);
+      if (!result.returnMatches.length) {
+        flash('warning', t.noSoldCardsForPrint(sale.fileNumber));
+        return;
+      }
+      setPendingRangeReturn({ range, matches: result.returnMatches });
+      setBulkReturnOpen(true);
+    } catch (error) {
+      console.error('Unable to prepare print cards for return', error);
+      flash('error', t.printReturnPreviewFailed(localizeError(error, language)));
+    } finally {
+      setPreparingPrintReturn(false);
+    }
+  };
+
   const changeCardOffset = (value) => {
     if (isBulkReturn) setReturnFilters((current) => ({ ...current, offset: value }));
     else setOffset(value);
@@ -1382,10 +1408,12 @@ function App({ initialLanguage = 'ar', onLogout }) {
               },
               preparingPrint,
               printingSale,
+              preparingPrintReturn,
               renderIdentifier,
               notice,
               dismissNotice: () => setNotice(null),
               openSaleDetails,
+              onReturnPrint: preparePrintReturn,
               saveCardsFile,
               printSaleCards,
             },
@@ -1486,7 +1514,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
           pendingRangeReturn={pendingRangeReturn}
           returnCount={returnIds.length}
           saving={savingBulkReturn}
-          onCancel={() => setBulkReturnOpen(false)}
+          onCancel={() => { setBulkReturnOpen(false); setPendingRangeReturn(null); }}
           onSubmit={confirmBulkReturn}
         />
       )}

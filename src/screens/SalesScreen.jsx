@@ -1,12 +1,12 @@
 import { useEffect, useRef } from 'react';
-import { FiDownload, FiPrinter, FiSearch, FiX } from 'react-icons/fi';
+import { FiDownload, FiPrinter, FiRotateCcw, FiSearch, FiX } from 'react-icons/fi';
 import CardTable from '../components/CardTable.jsx';
 import ListPagination from '../components/ListPagination.jsx';
 import SearchableSelect from '../components/SearchableSelect.jsx';
 import { PageIntro } from '../components/PageHeadings.jsx';
 import { getCategoryLabel } from '../utils.js';
 
-function SalesTable({ rows, t, selectedSale, openSaleDetails, offset = 0, scrollClass = '', scrollRef }) {
+function SalesTable({ rows, t, selectedSale, openSaleDetails, onReturnPrint, preparingPrintReturn, offset = 0, scrollClass = '', scrollRef }) {
   return (
     <div className={`table-scroll ${scrollClass}`} ref={scrollRef}>
       <table className="data-table">
@@ -19,7 +19,16 @@ function SalesTable({ rows, t, selectedSale, openSaleDetails, offset = 0, scroll
               <td>{Array.isArray(sale.categories) ? sale.categories.map(getCategoryLabel).join(', ') || '—' : t.salesCategoryRestart}</td>
               <td>{sale.saleDate}</td><td>{sale.count}</td>
               <td>{sale.exportFormat?.toUpperCase() || '—'}</td>
-              <td><button className="button button-small button-outline" onClick={(event) => openSaleDetails(sale.id, event.currentTarget)}>{t.viewDetails}</button></td>
+              <td><div className="sales-row-actions">
+                <button type="button" className="button button-small button-outline" onClick={(event) => openSaleDetails(sale.id, event.currentTarget)}>{t.viewDetails}</button>
+                <button
+                  type="button"
+                  className="button button-small button-outline"
+                  aria-label={t.returnAllPrintCardsFor(sale.fileNumber)}
+                  disabled={preparingPrintReturn}
+                  onClick={() => onReturnPrint(sale)}
+                ><FiRotateCcw /> {t.returnAllPrintCards}</button>
+              </div></td>
             </tr>
           ))}
           {!rows.length && <tr><td colSpan="9" className="empty-cell">{t.noSalesInRange}</td></tr>}
@@ -29,7 +38,7 @@ function SalesTable({ rows, t, selectedSale, openSaleDetails, offset = 0, scroll
   );
 }
 
-export default function SalesScreen({ t, direction, sales, salesOptions = sales, categories, companies, filters, pagination, details, preparingPrint, printingSale, renderIdentifier, openSaleDetails, saveCardsFile, printSaleCards, notice, dismissNotice }) {
+export default function SalesScreen({ t, direction, sales, salesOptions = sales, categories, companies, filters, pagination, details, preparingPrint, printingSale, preparingPrintReturn, renderIdentifier, openSaleDetails, onReturnPrint, saveCardsFile, printSaleCards, notice, dismissNotice }) {
   const detailsTrigger = useRef(null);
   const salesTableScroll = useRef(null);
   const saleCardsList = useRef(null);
@@ -121,6 +130,8 @@ export default function SalesScreen({ t, direction, sales, salesOptions = sales,
             t={t}
             selectedSale={selectedSale}
             openSaleDetails={showDetails}
+            onReturnPrint={onReturnPrint}
+            preparingPrintReturn={preparingPrintReturn}
             scrollClass="sales-table-scroll"
             scrollRef={salesTableScroll}
           />
@@ -141,6 +152,8 @@ export default function SalesScreen({ t, direction, sales, salesOptions = sales,
           t={t}
           selectedSale={selectedSale}
           openSaleDetails={showDetails}
+          onReturnPrint={onReturnPrint}
+          preparingPrintReturn={preparingPrintReturn}
         /></div>}
       </section>
       {selectedSaleRecord && (

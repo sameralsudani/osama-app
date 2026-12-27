@@ -1200,6 +1200,12 @@ button:disabled {
   background: #fff;
 }
 
+.sales-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .orders-panel > .pagination {
   flex-shrink: 0;
 }

@@ -47,7 +47,8 @@ describe('InventoryScreen', () => {
       pageOffset={0}
     />);
     expect(screen.getByRole('columnheader', { name: t.rowNumber })).toBeTruthy();
-    expect(screen.queryByRole('columnheader', { name: t.company })).toBeNull();
+    expect(screen.getByRole('columnheader', { name: t.company })).toBeTruthy();
+    expect(within(screen.getByText('CARD-2').closest('tr')).getByText('Buyer A')).toBeTruthy();
     expect(within(screen.getByText('CARD-1').closest('tr')).getAllByRole('cell')[0].textContent).toBe('1');
     expect(within(screen.getByText('CARD-2').closest('tr')).getAllByRole('cell')[0].textContent).toBe('2');
     rerender(<InventoryScreen
@@ -60,7 +61,7 @@ describe('InventoryScreen', () => {
       cards={[]}
       pageOffset={0}
     />);
-    expect(screen.getByText(t.noMatchingCards).getAttribute('colspan')).toBe('11');
+    expect(screen.getByText(t.noMatchingCards).getAttribute('colspan')).toBe('12');
   });
 
   it('exposes sale and export actions for selected cards', () => {

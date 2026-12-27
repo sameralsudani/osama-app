@@ -113,6 +113,8 @@ Existing batches appear as Completed orders, grouped by supplier, category, and 
 
 Open **Inventory & Search**. Search by Card ID, serial number, PIN, or Print ID; partial values are accepted. Filter the results by status (available/sold) and category.
 
+For sold cards, the **Company** column shows which company bought the card; **Supplier** remains the card's source.
+
 Click a Card ID, serial number, Print ID, order number, or batch number in the tables to copy it. A confirmation appears beside the identifier when copying succeeds.
 
 Card PINs in the app's tables are masked except for their last four digits. Search still uses the full PIN, and exported files and printed lists contain the full PIN; protect them accordingly.
@@ -169,8 +171,9 @@ Review the total and paginated preview, then choose **Return all matching cards*
 1. Open **Sales & Printing**.
    The sales list shows the categories of the cards still linked to each sale; older mixed-category sales can show multiple categories.
 2. Search by company, sale supplier, or file number; optionally filter by category, buyer company, and start and end date. Category filtering includes a mixed-category sale if any linked card matches; the sale's full card count remains shown. These two filters apply only to Sales & Printing, not Reports.
-3. Select **View details** on a sale row to display its cards in a popup. The Company column shows the buyer for that sale; Supplier remains the source of each card. Close the popup to return to the sales list.
-4. Choose TXT, CSV, Excel, or PDF. A system dialog lets you choose where to save the export.
+3. Select **Return all cards** on a sale row to preview returning every card from that Print ID that is still sold. Cards already returned or resold are excluded; confirm only if the buyer no longer has usable copies. The original sale history remains.
+4. Select **View details** on a sale row to display its cards in a popup. The Company column shows the buyer for that sale; Supplier remains the source of each card. Close the popup to return to the sales list.
+5. Choose TXT, CSV, Excel, or PDF. A system dialog lets you choose where to save the export.
 
 The sales list and retrieved cards have independent page controls. The table headings and page controls stay visible while scrolling either list. Printing or exporting includes all cards in the selected category, not just the current page. Print List also includes all matching sales.
 

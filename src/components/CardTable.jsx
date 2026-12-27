@@ -29,7 +29,7 @@ export default function CardTable({ rows, offset = 0, sale, selectable = false, 
               </th>
             )}
             <th>{t.cardId}</th><th>{t.serialNumber}</th><th>{t.pin}</th>
-            <th>{t.category}</th><th>{t.batch}</th><th>{t.supplierCompany}</th>{sale && <th>{t.company}</th>}<th>{t.status}</th><th>{t.printId}</th>
+            <th>{t.category}</th><th>{t.batch}</th><th>{t.supplierCompany}</th><th>{t.company}</th><th>{t.status}</th><th>{t.printId}</th>
             {showActions && <th>{t.action}</th>}
           </tr>
         </thead>
@@ -57,7 +57,7 @@ export default function CardTable({ rows, offset = 0, sale, selectable = false, 
               <td><span className="category-chip">{getCategoryLabel(card.category)}</span></td>
               <td>{renderIdentifier(card.batch, t.batch)}</td>
               <td>{card.supplier || '—'}</td>
-              {sale && <td>{sale.company || '—'}</td>}
+              <td>{sale?.company || card.company || '—'}</td>
               <td><span className={`status-pill ${card.status}`}>{t[card.status]}</span></td>
               <td className="code-cell">{renderIdentifier(card.printId, t.printId)}</td>
               {showActions && <td>{card.status === 'sold' && (
@@ -66,7 +66,7 @@ export default function CardTable({ rows, offset = 0, sale, selectable = false, 
             </tr>
           ))}
           {!rows.length && (
-            <tr><td className="empty-cell" colSpan={9 + Number(Boolean(sale)) + Number(selectable) + Number(showActions)}>{t.noMatchingCards}</td></tr>
+            <tr><td className="empty-cell" colSpan={10 + Number(selectable) + Number(showActions)}>{t.noMatchingCards}</td></tr>
           )}
         </tbody>
       </table>
