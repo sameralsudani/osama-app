@@ -1,28 +1,41 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import ReportsScreen from './ReportsScreen.jsx';
-import { sales, t } from './test-helpers.jsx';
+import { categories, chooseOption, sales, t } from './test-helpers.jsx';
 
 describe('ReportsScreen', () => {
-  it('aggregates and ranks buyers while preserving links to sale records', () => {
+  it('shows all sale details in one table and preserves links to sale records', () => {
     const onOpenSale = vi.fn();
     render(<ReportsScreen
       t={t}
       sales={[...sales, { ...sales[0], id: 3, fileNumber: 'PRINT-3', count: 4 }]}
+      categories={categories}
+      suppliers={[{ id: 1, name: 'Supplier A' }, { id: 2, name: 'Supplier B' }]}
       fromDate=""
       toDate=""
       onOpenSale={onOpenSale}
     />);
     const tables = screen.getAllByRole('table');
+    expect(tables).toHaveLength(1);
+    expect(screen.queryByText(t.saleFileCount)).toBeNull();
+    expect(screen.queryByText(t.totalCardsSold)).toBeNull();
+    expect(screen.queryByText(t.companyCount)).toBeNull();
     const rows = within(tables[0]).getAllByRole('row');
-    expect(within(rows[1]).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['1', 'Buyer A', '2', '6']);
-    expect(within(rows[2]).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['2', 'Buyer B', '1', '3']);
-    fireEvent.click(within(tables[1]).getAllByRole('button', { name: t.openFile })[1]);
+    expect(within(rows[1]).getAllByRole('cell').map((cell) => cell.textContent)).toEqual([
+      '1', 'PRINT-1', 'Buyer A', '—', categories.find(({ code }) => code === 'EV1').label,
+      'Supplier A', '2025-01-01', '2', 'PDF', t.viewDetails,
+    ]);
+    expect(within(rows[2]).getAllByRole('cell').map((cell) => cell.textContent)).toEqual([
+      '2', 'PRINT-2', 'Buyer B', '—', categories.find(({ code }) => code === 'EV1').label,
+      'Supplier B', '2025-01-02', '3', 'TXT', t.viewDetails,
+    ]);
+    fireEvent.click(within(rows[2]).getByRole('button', { name: t.viewDetails }));
     expect(onOpenSale).toHaveBeenCalledWith(2);
   });
 
-  it('passes date filters and clear action to the parent', () => {
-    const onFromDateChange = vi.fn(), onToDateChange = vi.fn(), onClearDates = vi.fn();
+  it('uses only Sales-style filters and passes search and dates to the parent', () => {
+    const onFromDateChange = vi.fn(), onToDateChange = vi.fn();
+    const onSearchChange = vi.fn();
     render(<ReportsScreen
       t={t}
       sales={[]}
@@ -30,15 +43,72 @@ describe('ReportsScreen', () => {
       toDate=""
       onFromDateChange={onFromDateChange}
       onToDateChange={onToDateChange}
-      onClearDates={onClearDates}
+      onSearchChange={onSearchChange}
     />);
-    fireEvent.change(screen.getByLabelText(t.fromDate), { target: { value: '2025-01-01' } });
-    fireEvent.change(screen.getByLabelText(t.toDate), { target: { value: '2025-01-31' } });
-    fireEvent.click(screen.getByRole('button', { name: t.allPeriods }));
+    fireEvent.change(screen.getByLabelText(t.salesSearch), { target: { value: 'PRINT-1' } });
+    fireEvent.change(screen.getByLabelText(t.from), { target: { value: '2025-01-01' } });
+    fireEvent.change(screen.getByLabelText(t.to), { target: { value: '2025-01-31' } });
     expect(onFromDateChange).toHaveBeenCalledWith('2025-01-01');
     expect(onToDateChange).toHaveBeenCalledWith('2025-01-31');
-    expect(onClearDates).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: t.allPeriods })).toBeNull();
+    expect(screen.queryByLabelText(t.supplierCompany)).toBeNull();
+    expect(screen.getByLabelText(t.category)).toBeTruthy();
+    expect(screen.getByLabelText(t.company)).toBeTruthy();
+    expect(onSearchChange).toHaveBeenCalledWith('PRINT-1');
     expect(screen.getByText(t.noSalesInPeriod)).toBeTruthy();
+  });
+
+  it('combines company and category filters while retaining all matching card suppliers', () => {
+    const history = [
+      {
+        ...sales[0],
+        count: 10,
+        categories: ['EV1', 'EV2'],
+        cardGroups: [
+          { category: 'EV1', supplierId: 11, count: 3 },
+          { category: 'EV2', supplierId: 12, count: 2 },
+          { category: 'EV1', supplierId: 12, count: 1 },
+          { category: 'EV2', supplierId: 11, count: 4 },
+        ],
+      },
+      {
+        ...sales[1],
+        count: 5,
+        cardGroups: [{ category: 'EV1', supplierId: 11, count: 5 }],
+      },
+    ];
+    const filters = { category: '', company: '' };
+    const reportProps = {
+      t,
+      sales: history,
+      categories,
+      companies: [{ id: 1, name: 'Buyer A' }],
+      suppliers: [{ id: 11, name: 'Supplier A' }, { id: 12, name: 'Supplier B' }],
+      fromDate: '',
+      toDate: '',
+      onCategoryChange: vi.fn((value) => { filters.category = value; }),
+      onCompanyChange: vi.fn((value) => { filters.company = value; }),
+    };
+    const renderReport = () => <ReportsScreen
+      {...reportProps}
+      categoryFilter={filters.category}
+      companyFilter={filters.company}
+    />;
+    const { rerender } = render(renderReport());
+    chooseOption(screen.getByLabelText(t.category), categories.find(({ code }) => code === 'EV1').label);
+    expect(reportProps.onCategoryChange).toHaveBeenCalledWith('EV1');
+    rerender(renderReport());
+    chooseOption(screen.getByLabelText(t.company), 'Buyer A');
+    expect(reportProps.onCompanyChange).toHaveBeenCalledWith('1');
+    rerender(renderReport());
+
+    const table = screen.getByRole('table');
+    expect(within(table).getAllByRole('row')).toHaveLength(2);
+    const saleRow = within(table).getByText('PRINT-1').closest('tr');
+    expect(within(saleRow).getAllByRole('cell').map((cell) => cell.textContent)).toEqual([
+      '1', 'PRINT-1', 'Buyer A', '—', categories.find(({ code }) => code === 'EV1').label,
+      'Supplier A, Supplier B', '2025-01-01', '4', 'PDF', t.viewDetails,
+    ]);
   });
 
   it('paginates history, resets after date changes, and prints every filtered sale', () => {
@@ -59,7 +129,7 @@ describe('ReportsScreen', () => {
     expect(scroll.scrollTop).toBe(0);
     expect(within(scroll).getByText('FILE-26')).toBeTruthy();
     expect(within(within(scroll).getByText('FILE-26').closest('tr')).getAllByRole('cell')[0].textContent).toBe('26');
-    fireEvent.click(within(scroll).getAllByRole('button', { name: t.openFile })[0]);
+    fireEvent.click(within(scroll).getAllByRole('button', { name: t.viewDetails })[0]);
     expect(onOpenSale).toHaveBeenCalledWith(26);
     rerender(<ReportsScreen
       {...props}

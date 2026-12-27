@@ -5,7 +5,7 @@ import SearchableSelect from '../components/SearchableSelect.jsx';
 import { PageIntro } from '../components/PageHeadings.jsx';
 import { getCategoryLabel } from '../utils.js';
 
-export default function InventoryScreen({ t, dashboard, cards, totalCards, filters, selection, pagination, pageOffset, pageSize, renderIdentifier }) {
+export default function InventoryScreen({ t, dashboard, cards, filters, selection, pagination, pageOffset, pageSize, renderIdentifier }) {
   const { search, setSearch, statusFilter, setStatusFilter, categoryFilter, setCategoryFilter, setOffset } = filters;
   const { selectedIds, setSelectedIds, setSaleDialogOpen, exportSelectedCards, printingSale, setReturningCard } = selection;
   const cardArea = useRef(null);
@@ -21,19 +21,11 @@ export default function InventoryScreen({ t, dashboard, cards, totalCards, filte
         eyebrow={t.pageEyebrow}
       />
       <section className="panel inventory-panel inventory-list-panel">
-        <div className="filter-row">
+        <div className="filter-row sales-filters">
           <label className="search-field inventory-search">
             <FiSearch />
             <input value={search} onChange={(event) => { setSearch(event.target.value); setOffset(0); }} placeholder={t.searchCard} />
           </label>
-          <SearchableSelect
-            t={t}
-            value={statusFilter}
-            onChange={(event) => { setStatusFilter(event.target.value); setOffset(0); }}
-            aria-label={t.status}
-          >
-            <option value="">{t.allStatuses}</option><option value="available">{t.available}</option><option value="sold">{t.sold}</option>
-          </SearchableSelect>
           <SearchableSelect
             t={t}
             value={categoryFilter}
@@ -44,6 +36,14 @@ export default function InventoryScreen({ t, dashboard, cards, totalCards, filte
             {Boolean(categoryFilter) && !dashboard.categories.some((item) => item.category === categoryFilter) &&
               <option value={categoryFilter}>{getCategoryLabel(categoryFilter)}</option>}
             {dashboard.categories.map((item) => <option key={item.category} value={item.category}>{getCategoryLabel(item.category)}</option>)}
+          </SearchableSelect>
+          <SearchableSelect
+            t={t}
+            value={statusFilter}
+            onChange={(event) => { setStatusFilter(event.target.value); setOffset(0); }}
+            aria-label={t.status}
+          >
+            <option value="">{t.allStatuses}</option><option value="available">{t.available}</option><option value="sold">{t.sold}</option>
           </SearchableSelect>
         </div>
         {selectedIds.length > 0 && (
@@ -57,10 +57,6 @@ export default function InventoryScreen({ t, dashboard, cards, totalCards, filte
             <button className="text-button" onClick={() => setSelectedIds([])}>{t.clearSelection}</button>
           </div>
         )}
-        {selectedIds.length === 0 && (
-          <div className="list-toolbar"><span>{t.searchResults(totalCards)}</span></div>
-        )}
-        {pagination}
         <div className="inventory-card-area" ref={cardArea}>
           <CardTable
             rows={cards}

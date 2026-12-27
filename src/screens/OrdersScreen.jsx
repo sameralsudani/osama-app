@@ -1,17 +1,21 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FiDownload, FiSearch, FiTrash2, FiUploadCloud } from 'react-icons/fi';
 import ListPagination from '../components/ListPagination.jsx';
 import SearchableSelect from '../components/SearchableSelect.jsx';
 import { PageIntro } from '../components/PageHeadings.jsx';
 import { formatOrderDate, getCategoryLabel } from '../utils.js';
+import OrderDeletionReports from './OrderDeletionReports.jsx';
 
-export default function OrdersScreen({ t, direction, orders, suppliers, filters, pagination, loadingOrders, savingOrder, preparingPrint, renderIdentifier, onImport, openOrderAction, setPreviewOrder, exportOrderSummary }) {
+export default function OrdersScreen({ t, language, direction, orders, suppliers, filters, pagination, loadingOrders, savingOrder, preparingPrint, renderIdentifier, onImport, openOrderAction, setPreviewOrder, exportOrderSummary, exportDeletionReport }) {
+  const [showDeletionReports, setShowDeletionReports] = useState(false);
   const { orderSearch, setOrderSearch, orderStatus, setOrderStatus, orderSupplier, setOrderSupplier } = filters;
   const { orderPageOffset, orderPageSize, setOrderOffset, setOrderPageSize } = pagination;
   const ordersScroll = useRef(null);
   useEffect(() => {
     if (ordersScroll.current) ordersScroll.current.scrollTop = 0;
   }, [orderPageOffset, orderPageSize, orderSearch, orderStatus, orderSupplier]);
+  if (showDeletionReports) return <OrderDeletionReports t={t} language={language} direction={direction}
+    preparingPrint={preparingPrint} onBack={() => setShowDeletionReports(false)} onExport={exportDeletionReport} />;
   return (
     <>
       <PageIntro
@@ -41,6 +45,7 @@ export default function OrdersScreen({ t, direction, orders, suppliers, filters,
             {suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}{supplier.active ? '' : ` (${t.supplierInactive})`}</option>)}
           </SearchableSelect>
           <button className="button button-primary" onClick={onImport}><FiUploadCloud />{t.navImport}</button>
+          <button className="button button-outline" disabled={savingOrder} onClick={() => setShowDeletionReports(true)}>{t.deletionReportsTitle}</button>
         </div>
         {loadingOrders && <div className="loading-bar" aria-label={t.loading} />}
         <div className="table-scroll orders-table-scroll" ref={ordersScroll}>

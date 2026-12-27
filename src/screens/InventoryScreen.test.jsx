@@ -12,6 +12,18 @@ function props() {
 }
 
 describe('InventoryScreen', () => {
+  it('uses one footer pagination below the table without a separate results summary', () => {
+    const p = props();
+    p.pagination = <nav aria-label="Inventory pagination">Page controls</nav>;
+    const { container } = render(<InventoryScreen {...p} />);
+    expect(screen.getAllByRole('navigation', { name: 'Inventory pagination' })).toHaveLength(1);
+    expect(screen.queryByText(t.searchResults(p.totalCards))).toBeNull();
+    expect(container.querySelector('.inventory-list-panel').lastElementChild).toBe(
+      screen.getByRole('navigation', { name: 'Inventory pagination' }),
+    );
+    expect(screen.getByRole('table')).toBeTruthy();
+  });
+
   it('resets the page when changing search, status or category', () => {
     const p = props();
     render(<InventoryScreen

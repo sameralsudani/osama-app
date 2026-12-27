@@ -21,6 +21,6 @@ export const cards = [
   { id: 2, cardId: 'CARD-2', serial: 'SERIAL-2', pin: '87654321', category: 'EV1', batch: 'B1', supplier: 'Supplier A', status: 'sold', printId: 'PRINT-1', company: 'Buyer A' },
 ];
 export const sales = [
-  { id: 1, fileNumber: 'PRINT-1', company: 'Buyer A', source: '', saleDate: '2025-01-01', count: 2, categories: ['EV1'], exportFormat: 'pdf' },
-  { id: 2, fileNumber: 'PRINT-2', company: 'Buyer B', source: '', saleDate: '2025-01-02', count: 3, categories: ['EV1'], exportFormat: 'txt' },
+  { id: 1, fileNumber: 'PRINT-1', company: 'Buyer A', companyId: 1, source: '', saleDate: '2025-01-01', count: 2, categories: ['EV1'], cardGroups: [{ category: 'EV1', supplierId: 1, count: 2 }], exportFormat: 'pdf' },
+  { id: 2, fileNumber: 'PRINT-2', company: 'Buyer B', companyId: 2, source: '', saleDate: '2025-01-02', count: 3, categories: ['EV1'], cardGroups: [{ category: 'EV1', supplierId: 2, count: 3 }], exportFormat: 'txt' },
 ];

@@ -188,6 +188,7 @@ describe('SalesScreen', () => {
       listSales: vi.fn().mockResolvedValue(manySales),
       listCategories: vi.fn().mockResolvedValue(categories),
       listCompanies: vi.fn().mockResolvedValue([{ id: 1, name: 'Buyer A', saleCount: 27 }, { id: 2, name: 'Buyer B', saleCount: 1 }]),
+      listSuppliers: vi.fn().mockResolvedValue([]),
       getVersion: vi.fn().mockResolvedValue('1.0.0'),
       getAutomaticBackupStatus: vi.fn().mockResolvedValue(null),
       onAutomaticBackupStatus: vi.fn().mockReturnValue(() => {}),
@@ -213,8 +214,18 @@ describe('SalesScreen', () => {
     await waitFor(() => expect(screen.getByText('FILE-1')).toBeTruthy());
     expect(screen.queryByText('OTHER')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: ar.navReports }));
+    fireEvent.click(screen.getByRole('button', { name: ar.nextPage }));
     expect(screen.getByText('Buyer B')).toBeTruthy();
-    expect(screen.getByText('28')).toBeTruthy();
+    expect(within(screen.getByText('OTHER').closest('tr')).getAllByRole('cell')[0].textContent).toBe('28');
+    fireEvent.change(screen.getByLabelText(ar.salesSearch), { target: { value: 'OTHER' } });
+    await waitFor(() => expect(window.cardApp.listSales).toHaveBeenLastCalledWith({
+      query: 'OTHER', fromDate: '', toDate: '', includeCardGroups: true,
+    }));
+    expect(screen.getByText('FILE-1')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ar.navSales }));
+    await waitFor(() => expect(window.cardApp.listSales).toHaveBeenLastCalledWith({
+      query: '', fromDate: '', toDate: '', includeCardGroups: false,
+    }));
   });
 
   it('returns the sales list to the top when paging or filtering', () => {

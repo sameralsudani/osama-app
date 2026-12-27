@@ -817,17 +817,65 @@ test('deleting an order removes only its linked cards and persists across restar
     addLegacySaleCard(databasePath, sale.id, 3);
     database.returnCard(1);
     assert.deepEqual(database.deleteOrder(order.id, order.linkedCardCount), { deletedCards: 2 });
+    const [deletionReport] = database.listOrderDeletionReports();
+    assert.equal(deletionReport.orderNumber, order.orderNumber);
+    assert.equal(deletionReport.supplier, 'Supplier');
+    assert.equal(deletionReport.quantity, 2);
+    assert.equal(deletionReport.deletedCardCount, 2);
+    assert.equal(deletionReport.batch, 'BATCH-1');
+    assert.match(deletionReport.deletedAt, /^\d{4}-\d{2}-\d{2}T/);
+    const snapshot = database.getOrderDeletionReport(deletionReport.id);
+    assert.deepEqual(snapshot.cards.map(({ serial }) => serial), ['12345678901', '12345678902']);
+    assert.equal(snapshot.cards[0].pin, '01234567890123');
+    database.saveSupplier({ id: supplier.id, name: 'Renamed supplier' });
+    assert.equal(database.getOrderDeletionReport(deletionReport.id).supplier, 'Supplier');
     assert.equal(database.getDashboard().total, 1);
     assert.equal(database.listOrders().length, 1);
     assert.equal(database.listSuppliers()[0].totalCards, 1);
     database.close();
     database = createDatabase(databasePath);
+    assert.deepEqual(database.getOrderDeletionReport(deletionReport.id), snapshot);
     assert.equal(database.listOrders().length, 1);
     assert.equal(database.listCards().cards[0].serial, '12345678903');
     assert.deepEqual(database.getSaleCards(sale.id).cards.map((card) => card.id), [3]);
     assert.equal(database.listSales()[0].count, 1);
     assert.throws(() => database.deleteOrder(order.id, 2), /not found/);
   } finally {
+    database.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('order deletion reports are atomic, include empty orders, and are cleared by reset', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'delete-order-report-'));
+  const databasePath = path.join(directory, 'cards.sqlite');
+  const database = createDatabase(databasePath);
+  const raw = new Database(databasePath);
+  try {
+    const order = database.createOrder({ company: 'Supplier', category: 'EV1', quantity: 1, orderDate: '2026-12-01' });
+    assert.throws(() => database.deleteOrder(order.id, 1), /cards changed/);
+    assert.deepEqual(database.listOrderDeletionReports(), []);
+    raw.exec("CREATE TRIGGER block_report BEFORE INSERT ON order_deletion_reports BEGIN SELECT RAISE(ABORT, 'Report blocked'); END");
+    assert.throws(() => database.deleteOrder(order.id, 0), /Report blocked/);
+    assert.equal(database.listOrders().length, 1);
+    assert.deepEqual(database.listOrderDeletionReports(), []);
+    raw.exec('DROP TRIGGER block_report');
+    raw.exec("CREATE TRIGGER block_order_delete BEFORE DELETE ON supplier_orders BEGIN SELECT RAISE(ABORT, 'Deletion blocked'); END");
+    assert.throws(() => database.deleteOrder(order.id, 0), /Deletion blocked/);
+    assert.equal(database.listOrders().length, 1);
+    assert.deepEqual(database.listOrderDeletionReports(), []);
+    raw.exec('DROP TRIGGER block_order_delete');
+    database.deleteOrder(order.id, 0);
+    const [report] = database.listOrderDeletionReports();
+    assert.equal(report.quantity, 1);
+    assert.equal(report.deletedCardCount, 0);
+    assert.deepEqual(database.getOrderDeletionReport(report.id).cards, []);
+    assert.throws(() => database.getOrderDeletionReport(0), /Invalid/);
+    assert.throws(() => database.getOrderDeletionReport(999), /not found/);
+    database.resetData();
+    assert.deepEqual(database.listOrderDeletionReports(), []);
+  } finally {
+    raw.close();
     database.close();
     fs.rmSync(directory, { recursive: true, force: true });
   }
@@ -1160,6 +1208,31 @@ test('records card sales atomically and allows searches by card and print ID', (
       /already been sold/
     );
     assert.equal(database.getDashboard().sold, 2);
+  });
+});
+
+test('groups sale cards by category and registered supplier for report filtering', () => {
+  withDatabase((database) => {
+    const firstSupplier = database.saveSupplier({ name: 'Supplier A' });
+    const secondSupplier = database.saveSupplier({ name: 'Supplier B' });
+    database.importCards([
+      { serial: '12345678901', pin: '01234567890123', category: 'EV1' },
+      { serial: '12345678902', pin: '01234567890124', category: 'EV1' },
+    ], { supplierId: firstSupplier.id });
+    database.importCards([
+      { serial: '12345678903', pin: '01234567890125', category: 'EV1' },
+    ], { supplierId: secondSupplier.id });
+    recordSale(database, {
+      cardIds: [1, 2, 3],
+      company: 'North Shop',
+      saleDate: '2026-11-30',
+    });
+
+    const { cardGroups } = database.listSales({ includeCardGroups: true })[0];
+    assert.deepEqual(cardGroups.sort((a, b) => a.category.localeCompare(b.category) || a.supplierId - b.supplierId), [
+      { category: 'EV1', supplierId: firstSupplier.id, count: 2 },
+      { category: 'EV1', supplierId: secondSupplier.id, count: 1 },
+    ]);
   });
 });
 

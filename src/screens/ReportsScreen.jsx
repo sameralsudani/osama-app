@@ -1,42 +1,96 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { FiSearch } from 'react-icons/fi';
 import ListPagination from '../components/ListPagination.jsx';
-import { PageIntro, SectionHeading } from '../components/PageHeadings.jsx';
+import SearchableSelect from '../components/SearchableSelect.jsx';
+import { PageIntro } from '../components/PageHeadings.jsx';
+import { getCategoryLabel } from '../utils.js';
 
-function SalesHistoryTable({ t, sales, onOpenSale, offset = 0, scrollRef, scrollClass = '' }) {
+function SalesHistoryTable({
+  t, sales, onOpenSale, categoryOptions, supplierOptions, offset = 0, scrollRef, scrollClass = '',
+}) {
   return (
     <div className={`table-scroll ${scrollClass}`} ref={scrollRef}>
-      <table className="data-table compact">
-        <thead><tr><th scope="col" aria-label={t.rowNumber}>#</th><th>{t.saleFilePrintId}</th><th>{t.company}</th><th>{t.saleSource}</th><th>{t.date}</th><th>{t.cardCount}</th><th>{t.action}</th></tr></thead>
+      <table className="data-table">
+        <thead><tr>
+          <th scope="col" aria-label={t.rowNumber}>#</th>
+          <th>{t.saleFilePrintId}</th>
+          <th>{t.company}</th>
+          <th>{t.saleSource}</th>
+          <th>{t.category}</th>
+          <th>{t.supplierCompany}</th>
+          <th>{t.date}</th>
+          <th>{t.cardCount}</th>
+          <th>{t.saleExportFormat}</th>
+          <th>{t.action}</th>
+        </tr></thead>
         <tbody>
-          {sales.map((sale, index) => <tr key={sale.id}><td>{offset + index + 1}</td><td className="code-cell">{sale.fileNumber}</td><td>{sale.company}</td><td>{sale.source || '—'}</td><td>{sale.saleDate}</td><td>{sale.count}</td><td><button className="text-button" onClick={() => onOpenSale(sale.id)}>{t.openFile}</button></td></tr>)}
-          {!sales.length && <tr><td colSpan="7" className="empty-cell">{t.noDataToDisplay}</td></tr>}
+          {sales.map((sale, index) => {
+            const groups = sale.reportGroups || sale.cardGroups || [];
+            const categoryCodes = groups.length ? groups.map(({ category }) => category) : sale.categories || [];
+            const categoryLabels = [...new Set(categoryCodes)]
+              .map((code) => categoryOptions.get(code) || getCategoryLabel(code));
+            const supplierNames = [...new Set(groups
+              .filter(({ supplierId }) => supplierId != null)
+              .map(({ supplierId }) => supplierOptions.get(String(supplierId)) || String(supplierId)))];
+            return (
+              <tr key={sale.id}>
+                <td>{offset + index + 1}</td>
+                <td className="code-cell">{sale.fileNumber}</td>
+                <td className="strong">{sale.company}</td>
+                <td>{sale.source || '—'}</td>
+                <td>{categoryLabels.join(', ') || '—'}</td>
+                <td>{supplierNames.join(', ') || '—'}</td>
+                <td>{sale.saleDate}</td>
+                <td>{sale.reportCount ?? sale.count}</td>
+                <td>{sale.exportFormat?.toUpperCase() || '—'}</td>
+                <td><div className="sales-row-actions">
+                  <button type="button" className="button button-small button-outline" onClick={() => onOpenSale(sale.id)}>{t.viewDetails}</button>
+                </div></td>
+              </tr>
+            );
+          })}
+          {!sales.length && <tr><td colSpan="10" className="empty-cell">{t.noSalesInPeriod}</td></tr>}
         </tbody>
       </table>
     </div>
   );
 }
 
-export default function ReportsScreen({ t, direction, sales, fromDate, toDate, onFromDateChange, onToDateChange, onClearDates, onOpenSale, preparingPrint }) {
+export default function ReportsScreen({
+  t, direction, sales, categories = [], companies = [], suppliers = [], fromDate, toDate,
+  categoryFilter = '', companyFilter = '',
+  search = '', onSearchChange,
+  onCategoryChange, onCompanyChange, onFromDateChange, onToDateChange,
+  onOpenSale, preparingPrint,
+}) {
   const [offset, setOffset] = useState(0);
   const [pageSize, setPageSize] = useState(25);
   const historyScroll = useRef(null);
-  const pageOffset = Math.min(offset, Math.max(0, Math.ceil(sales.length / pageSize) - 1) * pageSize);
-  useEffect(() => { setOffset(0); }, [fromDate, toDate]);
+  const categoryOptions = new Map((categories || []).map(({ code, label }) => [code, label]));
+  const companyOptions = new Map((companies || []).map(({ id, name }) => [String(id), name]));
+  const supplierOptions = new Map((suppliers || []).map(({ id, name }) => [String(id), name]));
+  for (const sale of sales) {
+    if (sale.companyId && !companyOptions.has(String(sale.companyId))) companyOptions.set(String(sale.companyId), sale.company);
+    for (const group of sale.cardGroups || []) {
+      if (!categoryOptions.has(group.category)) categoryOptions.set(group.category, getCategoryLabel(group.category));
+    }
+  }
+  const filteredSales = useMemo(() => sales.map((sale) => {
+    const reportGroups = (sale.cardGroups || []).filter((group) => !categoryFilter || group.category === categoryFilter);
+    const reportCount = categoryFilter
+      ? reportGroups.reduce((count, group) => count + group.count, 0)
+      : sale.count;
+    return { ...sale, reportCount, reportGroups };
+  }).filter((sale) => (
+    (!companyFilter || String(sale.companyId) === companyFilter) &&
+    (!categoryFilter || sale.reportCount > 0)
+  )), [sales, categoryFilter, companyFilter]);
+  const pageOffset = Math.min(offset, Math.max(0, Math.ceil(filteredSales.length / pageSize) - 1) * pageSize);
+  useEffect(() => { setOffset(0); }, [fromDate, toDate, categoryFilter, companyFilter, search]);
   useEffect(() => { if (offset !== pageOffset) setOffset(pageOffset); }, [offset, pageOffset]);
   useEffect(() => {
     if (historyScroll.current) historyScroll.current.scrollTop = 0;
-  }, [pageOffset, pageSize, fromDate, toDate]);
-  const reportByCompany = useMemo(() => {
-    const groups = new Map();
-    sales.forEach((sale) => {
-      const entry = groups.get(sale.company) || { company: sale.company, transactions: 0, cards: 0 };
-      entry.transactions += 1;
-      entry.cards += sale.count;
-      groups.set(sale.company, entry);
-    });
-    return [...groups.values()].sort((a, b) => b.cards - a.cards);
-  }, [sales]);
-  const salesCount = sales.reduce((sum, sale) => sum + sale.count, 0);
+  }, [pageOffset, pageSize, fromDate, toDate, categoryFilter, companyFilter, search]);
 
   return (
     <>
@@ -45,47 +99,46 @@ export default function ReportsScreen({ t, direction, sales, fromDate, toDate, o
         description={t.reportsDescription}
         eyebrow={t.pageEyebrow}
       />
-      <section className="panel">
-        <div className="filter-row report-filters">
-          <label className="date-filter">{t.fromDate}<input type="date" value={fromDate} onChange={(event) => onFromDateChange(event.target.value)} /></label>
-          <label className="date-filter">{t.toDate}<input type="date" value={toDate} onChange={(event) => onToDateChange(event.target.value)} /></label>
-          <button className="button button-outline" onClick={onClearDates}>{t.allPeriods}</button>
+      <section className="panel sales-panel report-history">
+        <div className="filter-row sales-filters">
+          <label className="search-field inventory-search">
+            <FiSearch />
+            <input value={search} onChange={(event) => onSearchChange(event.target.value)} placeholder={t.salesSearch} aria-label={t.salesSearch} />
+          </label>
+          <SearchableSelect
+            t={t}
+            value={categoryFilter}
+            onChange={(event) => onCategoryChange(event.target.value)}
+            aria-label={t.category}
+          >
+            <option value="">{t.allCategories}</option>
+            {[...categoryOptions].map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+          </SearchableSelect>
+          <SearchableSelect
+            t={t}
+            value={companyFilter}
+            onChange={(event) => onCompanyChange(event.target.value)}
+            aria-label={t.company}
+          >
+            <option value="">{t.allCompanies}</option>
+            {[...companyOptions].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </SearchableSelect>
+          <label className="date-filter">{t.from}<input type="date" value={fromDate} onChange={(event) => onFromDateChange(event.target.value)} /></label>
+          <label className="date-filter">{t.to}<input type="date" value={toDate} onChange={(event) => onToDateChange(event.target.value)} /></label>
         </div>
-        <div className="report-summary">
-          <div><small>{t.saleFileCount}</small><strong>{sales.length}</strong></div>
-          <div><small>{t.totalCardsSold}</small><strong>{salesCount}</strong></div>
-          <div><small>{t.companyCount}</small><strong>{reportByCompany.length}</strong></div>
-        </div>
-        <SectionHeading
-          title={t.salesByCompany}
-          subtitle={t.salesByCompanySubtitle}
-        />
-        <div className="table-scroll">
-          <table className="data-table">
-            <thead><tr><th scope="col" aria-label={t.rowNumber}>#</th><th>{t.company}</th><th>{t.saleFileCountColumn}</th><th>{t.soldCardsColumn}</th></tr></thead>
-            <tbody>
-              {reportByCompany.map((row, index) => <tr key={row.company}><td>{index + 1}</td><td className="strong">{row.company}</td><td>{row.transactions}</td><td>{row.cards}</td></tr>)}
-              {!reportByCompany.length && <tr><td colSpan="4" className="empty-cell">{t.noSalesInPeriod}</td></tr>}
-            </tbody>
-          </table>
-        </div>
-      </section>
-      <section className="panel report-history">
-        <SectionHeading
-          title={t.salesHistory}
-          subtitle={t.selectFileToRetrieve}
-        />
-        <div className="screen-only">
+        <div className="screen-only sales-list">
           <SalesHistoryTable
             t={t}
-            sales={sales.slice(pageOffset, pageOffset + pageSize)}
+            sales={filteredSales.slice(pageOffset, pageOffset + pageSize)}
             offset={pageOffset}
             onOpenSale={onOpenSale}
+            categoryOptions={categoryOptions}
+            supplierOptions={supplierOptions}
             scrollRef={historyScroll}
-            scrollClass="report-history-scroll"
+            scrollClass="sales-table-scroll report-history-scroll"
           />
           <ListPagination
-            total={sales.length}
+            total={filteredSales.length}
             offset={pageOffset}
             size={pageSize}
             setPageOffset={setOffset}
@@ -98,8 +151,10 @@ export default function ReportsScreen({ t, direction, sales, fromDate, toDate, o
         </div>
         {preparingPrint && <div className="print-only"><SalesHistoryTable
           t={t}
-          sales={sales}
+          sales={filteredSales}
           onOpenSale={onOpenSale}
+          categoryOptions={categoryOptions}
+          supplierOptions={supplierOptions}
         /></div>}
       </section>
     </>

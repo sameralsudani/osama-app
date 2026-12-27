@@ -105,6 +105,8 @@ Open **Orders** to track supplier receipts separately from customer sales.
 
 Use **Delete order** to permanently remove an order and all its linked cards after reviewing the count and confirming. Return every currently sold card in the order before deleting it. Deletion also permanently removes those cards from all past sale details, changing sale counts; sale records remain, including records with no cards. Cards belonging to other orders are unaffected. Previously exported files are not changed. Create a backup before deleting. Pending or cancelled orders with no linked cards can also be deleted.
 
+Each successful order deletion now saves a report in the same database transaction. Open **Order deletion reports** from Supplier Orders to see the original order number, supplier, category, quantity, batch, status, order date, deletion time (UTC), and number of deleted cards. **View details** shows the saved cards, even after restarting or renaming the supplier. **Export deletion report CSV** includes the full order and all deleted card details; PINs are masked on screen and in print, but the CSV contains full PINs, so keep it secure. **Print list** prints all cards in the selected report, not just the current page. Reports are included in database backups and removed by a full database reset. Orders deleted before this feature was enabled have no deletion reports.
+
 Pending orders created previously retain their **Receive cards** and **Cancel order** actions. Receiving those older orders still requires exactly the expected category and quantity, without duplicates or invalid cards. Enter an expiration date in the receipt dialog if any received cards lack one; existing dates are preserved.
 
 Existing batches appear as Completed orders, grouped by supplier, category, and batch, using the earliest recorded import date. Older cards without a batch are grouped by supplier, category, and import date. Unknown supplier/batch values display a dash. Ordinary imports also create Completed orders for the cards actually inserted, excluding skipped duplicates/invalid rows. Order quantities and card associations remain unchanged after sales and returns, but deleting an individual eligible card reduces its order quantity.
@@ -112,6 +114,8 @@ Existing batches appear as Completed orders, grouped by supplier, category, and 
 ## 4. Browse and search inventory
 
 Open **Inventory & Search**. Search by Card ID, serial number, PIN, or Print ID; partial values are accepted. Filter the results by status (available/sold) and category.
+
+Inventory follows the Reports layout: filters above one scrollable table and a single pagination footer below it. The footer shows the result range and total; there is no separate result summary or duplicate top pagination. Card selection and sale/export/return actions remain available.
 
 For sold cards, the **Company** column shows which company bought the card; **Supplier** remains the card's source.
 
@@ -185,7 +189,11 @@ PDFs and direct card printing use one English receipt-style card with the Asiace
 
 ## 7. Reports and date comparisons
 
-Open **Reports** and set a start and end date, or choose **All Periods**. The report shows the number of sale files, cards sold, and companies, plus card and file totals by company. Sales History has independent page controls; its headings and controls stay visible while scrolling the list. Printing includes the full filtered history. Open a sale from the history to retrieve and export its cards.
+Reports uses exactly the same filters as Sales: search, category, company, From, and To. Search by buyer company, sale supplier/source, or file/print ID. Reports and Sales keep separate search text.
+
+The Reports table follows the Sales table's layout and styling, including export format and **View details**, with an additional registered card-supplier column.
+
+Open **Reports** and set a start and end date, or leave the dates blank for all periods. You can also filter by card category and buyer company. When a category is selected, card counts include only matching cards, and only sales with at least one matching card appear. The report uses a single detailed sales table containing each sale's file/print ID, buyer, categories, card suppliers, sale source, date, and matching card count, without separate summary cards. Sales History has independent page controls; its headings and controls stay visible while scrolling the list. Printing includes the full filtered history. Open a sale from the table to retrieve and export its cards.
 
 ## 8. Database and backups
 

@@ -8,6 +8,9 @@ const CARD_SOURCE_SQL = "COALESCE(sp.name, NULLIF(c.supplier, ''), c.source)";
 const ORDER_FIELDS_SQL = `o.id, 'O-' || printf('%08d', o.id) AS orderNumber,
   COALESCE(sp.name, o.company) AS company, o.supplier_id AS supplierId,
   o.category, o.quantity, o.order_date AS orderDate, o.created_at_utc AS createdAtUtc, o.status, o.batch`;
+const DELETION_REPORT_FIELDS_SQL = `id, order_id AS orderId, order_number AS orderNumber,
+  supplier, category, quantity, order_date AS orderDate, batch, status,
+  deleted_at AS deletedAt, deleted_card_count AS deletedCardCount`;
 
 function returnRangeSql(range) {
   const from = typeof range?.from === 'string' ? range.from.trim() : '';
@@ -91,6 +94,21 @@ function createDatabase(databasePath) {
       batch TEXT NOT NULL DEFAULT '',
       supplier_id INTEGER REFERENCES suppliers(id),
       created_at_utc TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS order_deletion_reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL UNIQUE,
+      order_number TEXT NOT NULL,
+      supplier TEXT NOT NULL,
+      category TEXT NOT NULL,
+      quantity INTEGER NOT NULL,
+      order_date TEXT NOT NULL,
+      batch TEXT NOT NULL,
+      status TEXT NOT NULL,
+      deleted_at TEXT NOT NULL,
+      deleted_card_count INTEGER NOT NULL,
+      cards_json TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS cards (
@@ -439,7 +457,7 @@ function createDatabase(databasePath) {
   });
 
   const deleteOrder = db.transaction((orderId, expectedCardCount) => {
-    getOrder(orderId);
+    const order = getOrder(orderId);
     if (!Number.isSafeInteger(expectedCardCount) || expectedCardCount < 0) {
       throw new Error('Review the order and card count before deleting.');
     }
@@ -447,11 +465,39 @@ function createDatabase(databasePath) {
     if (count !== expectedCardCount) throw new Error('Order cards changed. Refresh the orders list and try again.');
     const sold = db.prepare("SELECT 1 FROM cards WHERE order_id = ? AND (status = 'sold' OR sale_id IS NOT NULL) LIMIT 1").get(orderId);
     if (sold) throw new Error('Cannot delete an order containing sold cards. Return them first.');
+    const cards = db.prepare(`
+      SELECT ${CARD_ID_SQL} AS cardId, c.serial, c.pin, c.category,
+        c.expires_on AS expiresOn, c.batch, c.status, c.imported_at AS importedAt
+      FROM cards c WHERE c.order_id = ? ORDER BY c.id
+    `).all(orderId);
+    db.prepare(`
+      INSERT INTO order_deletion_reports (
+        order_id, order_number, supplier, category, quantity, order_date, batch,
+        status, deleted_at, deleted_card_count, cards_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(order.id, order.orderNumber, order.company, order.category, order.quantity,
+      order.orderDate, order.batch, order.status, new Date().toISOString(), count, JSON.stringify(cards));
     db.prepare('DELETE FROM sale_cards WHERE card_id IN (SELECT id FROM cards WHERE order_id = ?)').run(orderId);
     db.prepare('DELETE FROM cards WHERE order_id = ?').run(orderId);
     db.prepare('DELETE FROM supplier_orders WHERE id = ?').run(orderId);
     return { deletedCards: count };
   });
+
+  function listOrderDeletionReports() {
+    return db.prepare(`
+      SELECT ${DELETION_REPORT_FIELDS_SQL}
+      FROM order_deletion_reports ORDER BY id DESC
+    `).all();
+  }
+
+  function getOrderDeletionReport(reportId) {
+    if (!Number.isSafeInteger(reportId) || reportId < 1) throw new Error('Invalid order deletion report ID.');
+    const report = db.prepare(`SELECT ${DELETION_REPORT_FIELDS_SQL}, cards_json AS cardsJson
+      FROM order_deletion_reports WHERE id = ?`).get(reportId);
+    if (!report) throw new Error('Order deletion report not found.');
+    const { cardsJson, ...summary } = report;
+    return { ...summary, cards: JSON.parse(cardsJson) };
+  }
 
   const deleteOrderCard = db.transaction((orderId, cardId) => {
     const order = getOrder(orderId);
@@ -826,7 +872,7 @@ function createDatabase(databasePath) {
     return cards;
   }
 
-  function listSales({ query = '', fromDate = '', toDate = '' } = {}) {
+  function listSales({ query = '', fromDate = '', toDate = '', includeCardGroups = false } = {}) {
     const conditions = [];
     const params = {};
     if (query.trim()) {
@@ -842,10 +888,25 @@ function createDatabase(databasePath) {
       params.toDate = toDate;
     }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const cardGroupsSelect = includeCardGroups ? `(
+      SELECT json_group_array(json_object(
+        'category', cardGroup.category,
+        'supplierId', cardGroup.supplierId,
+        'count', cardGroup.cardCount
+      ))
+      FROM (
+        SELECT groupedInventory.category, groupedInventory.supplier_id AS supplierId, COUNT(*) AS cardCount
+        FROM sale_cards groupedSaleCards
+        JOIN cards groupedInventory ON groupedInventory.id = groupedSaleCards.card_id
+        WHERE groupedSaleCards.sale_id = s.id
+        GROUP BY groupedInventory.category, groupedInventory.supplier_id
+      ) cardGroup
+    )` : "'[]'";
     return db.prepare(`
       SELECT s.id, s.file_number AS fileNumber, COALESCE(co.name, s.company) AS company, s.company_id AS companyId, s.source,
         s.sale_date AS saleDate, s.export_format AS exportFormat, s.created_at AS createdAt, COUNT(c.card_id) AS count,
-        json_group_array(DISTINCT inventory.category) FILTER (WHERE inventory.category IS NOT NULL) AS categoriesJson
+        json_group_array(DISTINCT inventory.category) FILTER (WHERE inventory.category IS NOT NULL) AS categoriesJson,
+        ${cardGroupsSelect} AS cardGroupsJson
       FROM sales s
       LEFT JOIN companies co ON co.id = s.company_id
       LEFT JOIN sale_cards c ON c.sale_id = s.id
@@ -853,9 +914,10 @@ function createDatabase(databasePath) {
       ${where}
       GROUP BY s.id
       ORDER BY s.sale_date DESC, s.id DESC
-    `).all(params).map(({ categoriesJson, ...sale }) => ({
+    `).all(params).map(({ categoriesJson, cardGroupsJson, ...sale }) => ({
       ...sale,
-      categories: JSON.parse(categoriesJson),
+      categories: JSON.parse(categoriesJson || '[]'),
+      cardGroups: JSON.parse(cardGroupsJson || '[]'),
     }));
   }
 
@@ -887,6 +949,7 @@ function createDatabase(databasePath) {
       DELETE FROM sale_cards;
       DELETE FROM cards;
       DELETE FROM supplier_orders;
+      DELETE FROM order_deletion_reports;
       DELETE FROM sales;
       DELETE FROM companies;
       DELETE FROM suppliers;
@@ -908,6 +971,8 @@ function createDatabase(databasePath) {
     },
     importCards: (cards, metadata = {}) => importCards.immediate(cards, metadata),
     listOrders,
+    listOrderDeletionReports,
+    getOrderDeletionReport,
     listCompanies,
     getCompanyZipPin,
     saveCompany: (company) => saveCompany.immediate(company),

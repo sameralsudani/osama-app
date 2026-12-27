@@ -118,6 +118,11 @@ test('restore IPC cancels safely, blocks conflicting operations, and restarts af
     await assert.rejects(handlers.get('orders:delete-card')(null, importedOrder.id, orderCards.cards[0].id), /last card/);
     const deleted = await handlers.get('orders:delete')(null, pendingOrder.id, 0);
     assert.equal(deleted.deletedCards, 0);
+    const [deletionReport] = await handlers.get('orders:deletion-reports')(null);
+    assert.equal(deletionReport.orderId, pendingOrder.id);
+    assert.equal(deletionReport.deletedCardCount, 0);
+    const deletionDetails = await handlers.get('orders:deletion-report')(null, deletionReport.id);
+    assert.deepEqual(deletionDetails.cards, []);
     const restore = handlers.get('database:restore');
     const configure = handlers.get('database:configure-automatic-backup');
     let cancelConfiguration;

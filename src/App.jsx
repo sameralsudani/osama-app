@@ -126,6 +126,9 @@ function App({ initialLanguage = 'ar', onLogout }) {
   const [salesSearch, setSalesSearch] = useState('');
   const [salesCategory, setSalesCategory] = useState('');
   const [salesCompany, setSalesCompany] = useState('');
+  const [reportCategory, setReportCategory] = useState('');
+  const [reportSearch, setReportSearch] = useState('');
+  const [reportCompany, setReportCompany] = useState('');
   const [salesOffset, setSalesOffset] = useState(0);
   const [salesPageSize, setSalesPageSize] = useState(25);
   const [saleCardsOffset, setSaleCardsOffset] = useState(0);
@@ -136,6 +139,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
   const [offset, setOffset] = useState(0);
   const [pageSize, setPageSize] = useState(25);
   const inventoryRequest = useRef(0);
+  const salesRequest = useRef(0);
   const [selectedIds, setSelectedIds] = useState([]);
   const [loading, setLoading] = useState(true);
   const [backingUp, setBackingUp] = useState(false);
@@ -239,7 +243,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
     setLoading(true);
     try {
       if (cardReturnRange && typeof window.cardApp.returnCardsByRange !== 'function') throw new Error(t.bulkReturnRestart);
-      const [summary, inventory, salesList] = await Promise.all([
+      const [summary, inventory] = await Promise.all([
         window.cardApp.getDashboard(),
         window.cardApp.listCards({
           query: cardQuery,
@@ -249,7 +253,6 @@ function App({ initialLanguage = 'ar', onLogout }) {
           offset: cardOffset,
           returnRange: cardReturnRange,
         }),
-        window.cardApp.listSales({ query: salesSearch, fromDate, toDate }),
       ]);
       if (requestId !== inventoryRequest.current) return;
       if (!Array.isArray(summary?.categories) || !summary.categories.every((row) =>
@@ -273,7 +276,6 @@ function App({ initialLanguage = 'ar', onLogout }) {
       setDashboardLoaded(true);
       setCards(inventory.cards);
       setTotalCards(inventory.total);
-      setSales(salesList);
       if (isBulkReturn) setRangeMatches(cardReturnRange ? inventory.returnMatches : null);
     } catch (error) {
       if (requestId !== inventoryRequest.current) return;
@@ -284,11 +286,37 @@ function App({ initialLanguage = 'ar', onLogout }) {
     } finally {
       if (requestId === inventoryRequest.current) setLoading(false);
     }
-  }, [cardCategory, cardOffset, cardPageSize, cardQuery, cardReturnRange, fromDate, isBulkReturn, language, salesSearch, statusFilter, t, toDate]);
+  }, [cardCategory, cardOffset, cardPageSize, cardQuery, cardReturnRange, fromDate, isBulkReturn, language, statusFilter, t, toDate]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  const loadSales = useCallback(async () => {
+    if (!window.cardApp) return;
+    const requestId = ++salesRequest.current;
+    try {
+      if (typeof window.cardApp.listSales !== 'function') throw new Error(t.noDesktopBridge);
+      const result = await window.cardApp.listSales({
+        query: activePage === 'reports' ? reportSearch : salesSearch,
+        fromDate,
+        toDate,
+        includeCardGroups: activePage === 'reports',
+      });
+      if (requestId !== salesRequest.current) return;
+      if (!Array.isArray(result)) throw new Error('Invalid sales list.');
+      setSales(result);
+    } catch (error) {
+      if (requestId !== salesRequest.current) return;
+      console.error('Unable to load sales', error);
+      setSales([]);
+      setNotice({ type: 'error', text: t.loadFailed(localizeError(error, language)) });
+    }
+  }, [activePage, fromDate, language, reportSearch, salesSearch, t, toDate]);
+
+  useEffect(() => { void loadSales(); }, [loadSales]);
+
+  const refreshData = () => Promise.all([loadData(), loadSales()]);
 
   const loadCompanies = useCallback(async () => {
     const requestId = ++companiesRequest.current;
@@ -309,7 +337,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
   }, [language, t]);
 
   useEffect(() => {
-    if (window.cardApp && ['companies', 'bulkSale', 'inventory', 'sales'].includes(activePage)) void loadCompanies();
+    if (window.cardApp && ['companies', 'bulkSale', 'inventory', 'sales', 'reports'].includes(activePage)) void loadCompanies();
   }, [activePage, loadCompanies]);
 
   const saveCompany = async (company) => {
@@ -320,7 +348,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
     if (!validCompanies(result)) throw new Error('Invalid company list.');
     setCompanies(result);
     setNotice({ type: 'success', text: t.companySaved });
-    await loadData();
+    await refreshData();
   };
 
   const revealCompanyPin = async (companyId) => {
@@ -372,7 +400,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
   }, [language, t]);
 
   useEffect(() => {
-    if (['suppliers', 'import', 'orders'].includes(activePage)) loadSuppliers();
+    if (['suppliers', 'import', 'orders', 'reports'].includes(activePage)) loadSuppliers();
   }, [activePage, loadSuppliers]);
 
   useEffect(() => {
@@ -581,7 +609,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
     onUploaded: async () => {
       setSelectedIds([]);
       setOffset(0);
-      await loadData();
+      await refreshData();
     },
   });
 
@@ -619,9 +647,11 @@ function App({ initialLanguage = 'ar', onLogout }) {
         await window.cardApp.fulfillOrder(order.id, withMissingExpirationDate(receivedCards, orderExpirationDate));
         setSelectedIds([]);
         setOffset(0);
-        await loadData();
+        await refreshData();
       } else if (kind === 'delete') {
         if (typeof window.cardApp.deleteOrder !== 'function') throw new Error(t.ordersRestart);
+        if (typeof window.cardApp.listOrderDeletionReports !== 'function' ||
+            typeof window.cardApp.getOrderDeletionReport !== 'function') throw new Error(t.deletionReportsRestart);
         const result = await window.cardApp.deleteOrder(order.id, order.linkedCardCount);
         setSelectedIds([]);
         setReturnIds([]);
@@ -630,7 +660,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
         setOffset(0);
         setOrderAction(null);
         flash('success', t.orderDeleted(order.orderNumber, result.deletedCards));
-        await Promise.all([loadOrders(), loadData()]);
+        await Promise.all([loadOrders(), refreshData()]);
         if (selectedSale) await openSaleDetails(selectedSale);
         return;
       } else {
@@ -652,6 +682,11 @@ function App({ initialLanguage = 'ar', onLogout }) {
   };
 
   const openOrderAction = (order, kind) => {
+    if (kind === 'delete' && (typeof window.cardApp?.listOrderDeletionReports !== 'function' ||
+        typeof window.cardApp?.getOrderDeletionReport !== 'function')) {
+      flash('error', t.deletionReportsRestart);
+      return;
+    }
     if (kind === 'delete' && (typeof window.cardApp?.deleteOrder !== 'function' ||
         !Number.isSafeInteger(order.linkedCardCount))) {
       flash('error', t.ordersRestart);
@@ -665,7 +700,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
 
   const handleOrderCardDeleted = async (cardId) => {
     setSelectedIds((ids) => ids.filter((id) => id !== cardId));
-    await Promise.all([loadOrders(), loadData(), loadSuppliers()]);
+    await Promise.all([loadOrders(), refreshData(), loadSuppliers()]);
   };
 
   const openSupplierForm = (supplier = null) => {
@@ -685,7 +720,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
       await window.cardApp.saveSupplier(supplierForm);
       setSupplierForm(null);
       flash('success', t.supplierSaved);
-      await Promise.all([loadSuppliers(), loadData()]);
+      await Promise.all([loadSuppliers(), refreshData()]);
     } catch (error) {
       console.error('Unable to save supplier', error);
       setSupplierError(t.supplierFailed(localizeError(error, language)));
@@ -733,6 +768,29 @@ function App({ initialLanguage = 'ar', onLogout }) {
     } finally {
       setSavingOrder(false);
     }
+  };
+
+  const exportDeletionReport = async (report) => {
+    if (typeof window.cardApp?.saveFile !== 'function') throw new Error(t.deletionReportsRestart);
+    const metadata = {
+      OrderID: report.orderNumber, Supplier: report.supplier, Category: getCategoryLabel(report.category),
+      Quantity: report.quantity, OrderDate: report.orderDate, Batch: report.batch, Status: report.status,
+      DeletedAtUTC: report.deletedAt, DeletedCards: report.deletedCardCount,
+    };
+    const headers = ['CardID', 'Serial', 'PIN', 'Category', 'ExpirationDate', 'Batch', 'Status', 'ImportedAt'];
+    const lines = [
+      Object.keys(metadata).map(csvValue).join(','),
+      Object.values(metadata).map(csvValue).join(','),
+      '',
+      headers.map(csvValue).join(','),
+      ...report.cards.map((card) => [
+        card.cardId, card.serial, card.pin, card.category, card.expiresOn, card.batch, card.status, card.importedAt,
+      ].map(csvValue).join(',')),
+    ];
+    return window.cardApp.saveFile({
+      fileName: `${report.orderNumber}_deletion_report_${report.id}.csv`,
+      extension: 'csv', data: encodeBase64(lines.join('\r\n')),
+    });
   };
 
   const saveCardsFile = async (format, exportCards, sale = null) => {
@@ -850,7 +908,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
       setBulkSaleForm((current) => ({ ...current, quantity: '' }));
       const soldIds = new Set(soldCards.map((card) => card.id));
       setSelectedIds((current) => current.filter((id) => !soldIds.has(id)));
-      await loadData();
+      await refreshData();
       await exportSaleFile(bulkSaleForm.exportFormat, sale, soldCards);
     } catch (error) {
       console.error('Unable to record bulk card sale', error);
@@ -874,7 +932,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
       setBulkSaleRows((current) => current.filter((item) => item.category !== row.category));
       const soldIds = new Set(soldCards.map((card) => card.id));
       setSelectedIds((current) => current.filter((id) => !soldIds.has(id)));
-      await loadData();
+      await refreshData();
       await exportSaleFile('txt', sale, soldCards);
     } catch (error) {
       console.error('Unable to record bulk card sale', error);
@@ -900,7 +958,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
       setBulkSaleRows([]);
       const soldIds = new Set(result.results.flatMap((item) => item.cardIds));
       setSelectedIds((current) => current.filter((id) => !soldIds.has(id)));
-      await loadData();
+      await refreshData();
       const failed = result.results.filter((item) => item.error);
       if (failed.length) {
         const details = failed.map((item) => `${item.sale.fileNumber}: ${item.fileName} — ${item.error}`).join('; ');
@@ -940,7 +998,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
       setSaleDialogOpen(false);
       setPendingSaleExport(null);
       setSaleForm({ companyId: '', source: '', saleDate: today() });
-      await loadData();
+      await refreshData();
       if (cardsToExport) {
         const sale = {
           ...result,
@@ -992,7 +1050,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
     try {
       await window.cardApp.returnCard(returningCard.id);
       setReturningCard(null);
-      await loadData();
+      await refreshData();
       if (selectedSale) await openSaleDetails(selectedSale);
       flash('success', t.cardReturned);
     } catch (error) {
@@ -1017,7 +1075,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
       setRangeMatches(null);
       setBulkReturnOpen(false);
       setPendingRangeReturn(null);
-      await loadData();
+      await refreshData();
       if (selectedSale) await openSaleDetails(selectedSale);
       flash('success', t.cardsReturned(result.count));
     } catch (error) {
@@ -1319,6 +1377,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
             },
             orders: {
               t,
+              language,
               direction,
               orders,
               suppliers,
@@ -1344,6 +1403,7 @@ function App({ initialLanguage = 'ar', onLogout }) {
               openOrderAction,
               setPreviewOrder,
               exportOrderSummary,
+              exportDeletionReport,
             },
             suppliers: {
               t,
@@ -1421,12 +1481,20 @@ function App({ initialLanguage = 'ar', onLogout }) {
               t,
               direction,
               sales,
+              categories: categories || [],
+              companies: companies || [],
+              suppliers,
               fromDate,
               toDate,
+              categoryFilter: reportCategory,
+              companyFilter: reportCompany,
+              search: reportSearch,
+              onSearchChange: setReportSearch,
               preparingPrint,
+              onCategoryChange: setReportCategory,
+              onCompanyChange: setReportCompany,
               onFromDateChange: (value) => setSaleDateFilter(setFromDate, value),
               onToDateChange: (value) => setSaleDateFilter(setToDate, value),
-              onClearDates: () => { setFromDate(''); setToDate(''); },
               onOpenSale: (id) => { setActivePage('sales'); openSaleDetails(id); },
             },
           }}

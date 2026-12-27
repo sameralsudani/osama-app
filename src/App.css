@@ -1194,7 +1194,8 @@ button:disabled {
   z-index: 1;
 }
 
-.sales-list > .pagination {
+.sales-list > .pagination,
+.inventory-list-panel > .pagination {
   flex-shrink: 0;
   border-top: 1px solid #edf0f5;
   background: #fff;
@@ -1855,37 +1856,6 @@ button:disabled {
 .export-actions {
   flex-wrap: wrap;
   margin: 14px 0;
-}
-
-.report-filters {
-  padding-bottom: 18px;
-  border-bottom: 1px solid #eff1f5;
-}
-
-.report-summary {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 13px;
-  margin: 19px 0 27px;
-}
-
-.report-summary > div {
-  display: grid;
-  gap: 8px;
-  padding: 16px;
-  border: 1px solid #eef0f5;
-  border-radius: 9px;
-  background: #fbfcfe;
-}
-
-.report-summary small {
-  color: #8993a4;
-  font-size: 10px;
-}
-
-.report-summary strong {
-  color: #313a50;
-  font-size: 21px;
 }
 
 .report-history {
