@@ -23,7 +23,7 @@ function buildCardPdfHtml({ sale, cards, generatedAt = new Date(), categoryTags 
   const labels = {
     amount: 'Amount', category: 'Category', pin: 'Pin Code', serial: 'Serial', expiration: 'Expiry',
     cardId: 'Card ID', batch: 'Batch', supplier: 'Supplier', company: 'Company',
-    saleSupplier: 'Sale supplier', date: 'Date', generated: 'Generated', printId: 'Print ID', quantity: 'Cards',
+    date: 'Date', generated: 'Generated', printId: 'Print ID', quantity: 'Cards',
   };
   const detail = (label, value, ltr = false) =>
     `<div>${label}: <span${ltr ? ' dir="ltr"' : ' dir="auto"'}>${escapeHtml(value || '—')}</span></div>`;
@@ -47,7 +47,6 @@ function buildCardPdfHtml({ sale, cards, generatedAt = new Date(), categoryTags 
         ${detail(labels.supplier, card.supplier)}
         ${sale ? [
           detail(labels.company, sale.company),
-          detail(labels.saleSupplier, sale.source),
           detail(labels.date, sale.saleDate, true),
           detail(labels.printId, sale.fileNumber, true),
           detail(labels.quantity, cards.length, true),

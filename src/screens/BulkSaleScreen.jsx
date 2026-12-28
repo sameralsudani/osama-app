@@ -62,7 +62,6 @@ export default function BulkSaleScreen({ t, direction, dashboard, categories, co
             disabled={saving}
             onChange={(companyId) => setForm({ ...form, companyId })}
           />
-          <label>{t.saleSource}<input value={form.source} onChange={(event) => setForm({ ...form, source: event.target.value })} placeholder={t.optionalSourcePlaceholder} /></label>
           <label>{t.saleDate}<input required type="date" value={form.saleDate} onChange={(event) => setForm({ ...form, saleDate: event.target.value })} /></label>
           <label>{t.saleExportFormat}
             <SearchableSelect

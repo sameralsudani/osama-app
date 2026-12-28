@@ -22,11 +22,11 @@ describe('ReportsScreen', () => {
     expect(screen.queryByText(t.companyCount)).toBeNull();
     const rows = within(tables[0]).getAllByRole('row');
     expect(within(rows[1]).getAllByRole('cell').map((cell) => cell.textContent)).toEqual([
-      '1', 'PRINT-1', 'Buyer A', '—', categories.find(({ code }) => code === 'EV1').label,
+      '1', 'PRINT-1', 'Buyer A', categories.find(({ code }) => code === 'EV1').label,
       'Supplier A', '2025-01-01', '2', 'PDF', t.viewDetails,
     ]);
     expect(within(rows[2]).getAllByRole('cell').map((cell) => cell.textContent)).toEqual([
-      '2', 'PRINT-2', 'Buyer B', '—', categories.find(({ code }) => code === 'EV1').label,
+      '2', 'PRINT-2', 'Buyer B', categories.find(({ code }) => code === 'EV1').label,
       'Supplier B', '2025-01-02', '3', 'TXT', t.viewDetails,
     ]);
     fireEvent.click(within(rows[2]).getByRole('button', { name: t.viewDetails }));
@@ -106,9 +106,32 @@ describe('ReportsScreen', () => {
     expect(within(table).getAllByRole('row')).toHaveLength(2);
     const saleRow = within(table).getByText('PRINT-1').closest('tr');
     expect(within(saleRow).getAllByRole('cell').map((cell) => cell.textContent)).toEqual([
-      '1', 'PRINT-1', 'Buyer A', '—', categories.find(({ code }) => code === 'EV1').label,
+      '1', 'PRINT-1', 'Buyer A', categories.find(({ code }) => code === 'EV1').label,
       'Supplier A, Supplier B', '2025-01-01', '4', 'PDF', t.viewDetails,
     ]);
+  });
+
+  it('asks for Excel columns, then exports the filtered sales and category on confirm only', () => {
+    const onExportHistory = vi.fn();
+    const props = { t, sales, fromDate: '', toDate: '', companyFilter: '1', categoryFilter: 'EV1', onExportHistory };
+    const { rerender } = render(<ReportsScreen {...props} />);
+    const open = () => fireEvent.click(screen.getByRole('button', { name: t.exportSalesHistory }));
+    const checkbox = (name) => screen.getByRole('checkbox', { name });
+    const confirm = () => screen.getByRole('button', { name: t.confirmExport });
+    open();
+    fireEvent.click(screen.getByRole('button', { name: t.cancel }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onExportHistory).not.toHaveBeenCalled();
+    open();
+    fireEvent.click(checkbox(t.selectAllColumns));
+    expect(confirm().disabled).toBe(true);
+    fireEvent.click(checkbox(t.exportColumnLabels.serial));
+    fireEvent.click(checkbox(t.exportColumnLabels.company));
+    fireEvent.click(confirm());
+    expect(onExportHistory).toHaveBeenCalledWith({ saleIds: [1], category: 'EV1', columns: ['serial', 'company'] });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    rerender(<ReportsScreen {...props} exportingHistory />);
+    expect(screen.getByRole('button', { name: t.exportingSalesHistory }).disabled).toBe(true);
   });
 
   it('paginates history, resets after date changes, and prints every filtered sale', () => {

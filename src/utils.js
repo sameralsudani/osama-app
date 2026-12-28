@@ -39,12 +39,40 @@ export const cardExportRows = (cards, sale = {}) => cards.map((card) => ({
   OwnerId: '',
   CardID: card.cardId,
   Supplier: card.supplier || '',
-  SaleSupplier: sale.source || '',
   Company: sale.company || card.company || '',
   FileNumber: sale.fileNumber || card.printId || '',
   SaleDate: sale.saleDate || card.saleDate || '',
   Batch: card.batch || '',
 }));
+
+export const SALES_HISTORY_COLUMNS = [
+  { key: 'number', header: '#', value: (card, index) => index + 1 },
+  { key: 'serial', header: 'Serial number', value: (card) => card.serial },
+  { key: 'category', header: 'Category', value: (card) => getCategoryLabel(card.category) },
+  { key: 'cardId', header: 'Card ID', value: (card) => card.cardId },
+  { key: 'printId', header: 'File/Print ID', value: (card) => card.printId },
+  { key: 'saleDate', header: 'Sale date', value: (card) => card.saleDate },
+  { key: 'company', header: 'Company', value: (card) => card.company || '' },
+  { key: 'supplier', header: 'Supplier', value: (card) => card.supplier || '' },
+  { key: 'exportFormat', header: 'Export format', value: (card) => card.exportFormat?.toUpperCase() || '' },
+  { key: 'batch', header: 'Batch', value: (card) => card.batch || '' },
+  { key: 'expiresOn', header: 'Expiry date', value: (card) => card.expiresOn || '' },
+  { key: 'status', header: 'Status', value: (card) => card.status === 'returned' ? 'Returned' : 'Sold' },
+  { key: 'returnedAt', header: 'Returned at', value: (card) => card.returnedAt || '' },
+];
+
+// The exported report is always in English, whatever the app language.
+export const salesHistoryWorkbook = (history, columnKeys) => {
+  const columns = SALES_HISTORY_COLUMNS.filter(({ key }) => !columnKeys || columnKeys.includes(key));
+  const sheet = XLSX.utils.aoa_to_sheet([
+    columns.map(({ header }) => header),
+    ...history.map((card, index) => columns.map(({ value }) => value(card, index))),
+  ]);
+  sheet['!cols'] = columns.map(({ key }) => ({ wch: key === 'number' ? 8 : 20 }));
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, 'Sales');
+  return workbook;
+};
 
 export const getDateTime = () => {
   var now = new Date();

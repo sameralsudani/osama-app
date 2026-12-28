@@ -44,7 +44,14 @@ it('keeps the app locked on a login error and supports password recovery', async
   });
   try {
     render(<LoginGate />);
-    fireEvent.change(await screen.findByLabelText(t.loginPassword), { target: { value: 'incorrect' } });
+    const field = await screen.findByLabelText(t.loginPassword);
+    expect(field.type).toBe('password');
+    fireEvent.click(screen.getByRole('button', { name: t.showPassword }));
+    expect(field.type).toBe('text');
+    expect(login).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: t.hidePassword }));
+    expect(field.type).toBe('password');
+    fireEvent.change(field, { target: { value: 'incorrect' } });
     fireEvent.click(screen.getByRole('button', { name: t.loginButton }));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Incorrect password'));
     expect(screen.queryByText('Unlocked application')).toBeNull();

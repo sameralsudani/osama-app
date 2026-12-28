@@ -332,9 +332,33 @@ button:disabled {
 }
 
 .login-card form,
-.login-card form label {
+.login-card form label,
+.password-field {
   display: grid;
   gap: 8px;
+}
+
+.password-input {
+  position: relative;
+}
+
+.login-card form .password-input input {
+  padding-inline-end: 44px;
+}
+
+.password-input button {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: #707b8f;
+  font-size: 18px;
+  cursor: pointer;
 }
 
 .login-card form {
@@ -1983,6 +2007,36 @@ button:disabled {
 .sale-modal[dir="ltr"] .modal-close {
   right: 17px;
   left: auto;
+}
+
+.export-columns-modal {
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+}
+
+.export-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.sale-modal label.export-column {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.sale-modal .export-column input {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+}
+
+.sale-modal label.export-column-all {
+  padding-bottom: 10px;
+  border-bottom: 1px solid #e8ebf2;
 }
 
 .modal-actions {

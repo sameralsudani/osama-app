@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import App from '../App.jsx';
 import { getNextLanguage, localizeError, messages } from '../i18n.js';
 import LicenseGate from './LicenseGate.jsx';
+import PasswordField from './PasswordField.jsx';
 
 export default function LoginGate() {
   const [language, setLanguage] = useState('ar');
@@ -117,14 +118,12 @@ export default function LoginGate() {
           {mode === 'recover' && <label>{t.loginRecoveryCode}
             <input autoComplete="off" required value={recoveryCode} onChange={(event) => setRecoveryCode(event.target.value)} dir="ltr" />
           </label>}
-          <label>{mode === 'login' ? t.loginPassword : t.loginNewPassword}
-            <input type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required
-              minLength={mode === 'login' ? undefined : 8} value={password} onChange={(event) => setPassword(event.target.value)} />
-          </label>
-          {mode !== 'login' && <label>{t.loginConfirmPassword}
-            <input type="password" autoComplete="new-password" required minLength={8}
-              value={confirmation} onChange={(event) => setConfirmation(event.target.value)} />
-          </label>}
+          <PasswordField key={`password-${mode}`} t={t} label={mode === 'login' ? t.loginPassword : t.loginNewPassword}
+            autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required
+            minLength={mode === 'login' ? undefined : 8} value={password} onChange={(event) => setPassword(event.target.value)} />
+          {mode !== 'login' && <PasswordField key={`confirm-${mode}`} t={t} label={t.loginConfirmPassword}
+            autoComplete="new-password" required minLength={8}
+            value={confirmation} onChange={(event) => setConfirmation(event.target.value)} />}
           <button className="button button-primary" type="submit" disabled={busy || (mode === 'setup' && !savedCode)}>
             {busy ? t.loading : mode === 'setup' ? t.loginFinishSetup : mode === 'recover' ? t.loginResetPassword : t.loginButton}
           </button>

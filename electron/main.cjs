@@ -292,6 +292,7 @@ function registerHandlers() {
   handle('cards:return-range', (_event, request) => database.returnCardsByRange(request));
   handle('sales:list', (_event, filters) => database.listSales(filters));
   handle('sales:cards', (_event, saleId) => database.getSaleCards(saleId));
+  handle('sales:card-history', () => database.listSoldCardHistory());
   handle('orders:list', (_event, filters) => database.listOrders(filters));
   handle('orders:deletion-reports', () => database.listOrderDeletionReports());
   handle('orders:deletion-report', (_event, reportId) => database.getOrderDeletionReport(reportId));

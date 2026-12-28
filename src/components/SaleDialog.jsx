@@ -21,7 +21,6 @@ export default function SaleDialog({
           autoFocus
         />
         <button type="button" className="text-button" disabled={savingSale} onClick={onManageCompanies}>{t.manageCompanies}</button>
-        <label>{t.saleSource}<input value={saleForm.source} onChange={(event) => setSaleForm({ ...saleForm, source: event.target.value })} placeholder={t.optionalSourcePlaceholder} /></label>
         <label>{t.saleDate}<input type="date" required value={saleForm.saleDate} onChange={(event) => setSaleForm({ ...saleForm, saleDate: event.target.value })} /></label>
         <div className="modal-actions"><button type="button" className="button button-outline" onClick={onClose}>{t.cancel}</button><button type="submit" className="button button-primary" disabled={savingSale || loadingCompanies || !companies?.some((company) => String(company.id) === saleForm.companyId)}>{savingSale ? t.savingSale : pendingSaleExport?.format === 'print' ? t.confirmSaleAndPrint : pendingSaleExport ? t.confirmSaleAndExport(pendingSaleExport.format.toUpperCase()) : t.confirmSale}</button></div>
       </form>

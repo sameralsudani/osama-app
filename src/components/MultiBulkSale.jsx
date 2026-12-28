@@ -44,7 +44,6 @@ export default function MultiBulkSale({ t, direction, dashboard, categories, com
           disabled={saving}
           onChange={(companyId) => setForm({ ...form, companyId })}
         />
-        <label>{t.saleSource}<input value={form.source} onChange={(event) => setForm({ ...form, source: event.target.value })} placeholder={t.optionalSourcePlaceholder} /></label>
         <label>{t.saleDate}<input required type="date" value={form.saleDate} onChange={(event) => setForm({ ...form, saleDate: event.target.value })} /></label>
       </fieldset>
       <p className="empty-message">{t.bulkMultiNote}</p>

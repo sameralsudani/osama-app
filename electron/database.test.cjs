@@ -41,6 +41,25 @@ function addLegacySaleCard(databasePath, saleId, cardId) {
   }
 }
 
+test('sold card history lists every sale entry, including returns and resales, without PINs', () => {
+  withDatabase((database) => {
+    database.importCards([
+      { serial: '12345678901', pin: '01234567890123', category: 'EV1' },
+      { serial: '12345678902', pin: '01234567890124', category: 'EV1' },
+    ], { supplier: 'Card supplier' });
+    recordSale(database, { cardIds: [1], company: 'Buyer', saleDate: '2026-01-01' });
+    database.returnCard(1);
+    recordSale(database, { cardIds: [1], company: 'Second buyer', saleDate: '2026-02-01' });
+    const history = database.listSoldCardHistory();
+    assert.deepEqual(history.map(({ serial, company, status }) => [serial, company, status]), [
+      ['12345678901', 'Buyer', 'returned'],
+      ['12345678901', 'Second buyer', 'sold'],
+    ]);
+    assert.equal(history[0].supplier, 'Card supplier');
+    assert.ok(history.every((row) => !('pin' in row)));
+  });
+});
+
 test('registered buyers are required and renames preserve both sale workflows and supplier history', () => {
   withDatabase((database) => {
     database.importCards([

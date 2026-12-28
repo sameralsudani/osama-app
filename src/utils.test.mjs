@@ -13,9 +13,18 @@ import {
   pdfFileName,
   parseUploadedSheet,
   parseUploadedTextFile,
+  salesHistoryWorkbook,
   setCategoryRegistry,
   txtFileName,
 } from './utils.js';
+
+test('sales history workbook keeps only the chosen columns in report order', () => {
+  const history = [{ serial: '12345678901', company: 'Buyer', status: 'returned' }];
+  const sheet = salesHistoryWorkbook(history, ['status', 'serial']).Sheets.Sales;
+  assert.deepEqual(XLSX.utils.sheet_to_json(sheet, { header: 1 }), [
+    ['Serial number', 'Status'], ['12345678901', 'Returned'],
+  ]);
+});
 
 test('managed categories resolve codes and denominations while retaining built-in import aliases', () => {
   const registry = Object.entries(categoryTags).map(([code, label]) => ({ code, label }));
@@ -109,18 +118,17 @@ test('pasted TXT uses the selected category for plain and labelled card rows', (
   assert.deepEqual(parseUploadedTextFile('12345678901,01234567890123,2028-10-31').rows, []);
 });
 
-test('card exports preserve card suppliers separately from the sale supplier', () => {
+test('card exports keep each card supplier and omit the legacy sale supplier', () => {
   const cards = [
     { serial: '12345678901', pin: '01234567890123', category: 'EV5', cardId: 'CARD-00000001', supplier: 'Supplier A', status: 'sold' },
     { serial: '12345678902', pin: '11234567890123', category: 'EV5', cardId: 'CARD-00000002', supplier: 'Supplier B', status: 'sold' },
   ];
   const rows = cardExportRows(cards, { company: 'Buyer', source: 'Sale supplier', fileNumber: 'P-1', saleDate: '2026-12-01' });
-  assert.deepEqual(rows.map(({ Supplier, SaleSupplier, Company }) => ({ Supplier, SaleSupplier, Company })), [
-    { Supplier: 'Supplier A', SaleSupplier: 'Sale supplier', Company: 'Buyer' },
-    { Supplier: 'Supplier B', SaleSupplier: 'Sale supplier', Company: 'Buyer' },
+  assert.deepEqual(rows.map(({ Supplier, Company }) => ({ Supplier, Company })), [
+    { Supplier: 'Supplier A', Company: 'Buyer' },
+    { Supplier: 'Supplier B', Company: 'Buyer' },
   ]);
-  assert.ok(rows.every((row) => !('Source' in row)));
-  assert.equal(cardExportRows(cards)[0].SaleSupplier, '');
+  assert.ok(rows.every((row) => !('Source' in row) && !('SaleSupplier' in row)));
   assert.deepEqual(rows.map((row) => row.PIN), cards.map((card) => card.pin));
 });
 

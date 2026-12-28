@@ -20,7 +20,7 @@ import * as XLSX from 'xlsx';
 import masalLogo from './assets/masal-logo.png';
 import { getNextLanguage, localizeError, messages } from './i18n.js';
 import { withMissingExpirationDate } from './import-queue.js';
-import { cardExportRows, filePart, formatCardTxt, getCategoryLabel, hasSingleCardCategory, parseUploadedSheet, parseUploadedTextFile, pdfFileName, setCategoryRegistry, today, txtFileName } from './utils.js';
+import { cardExportRows, filePart, formatCardTxt, getCategoryLabel, hasSingleCardCategory, parseUploadedSheet, parseUploadedTextFile, pdfFileName, salesHistoryWorkbook, setCategoryRegistry, today, txtFileName } from './utils.js';
 import BulkReturnDialog from './components/BulkReturnDialog.jsx';
 import CopyableIdentifier from './components/CopyableIdentifier.jsx';
 import ImportDialogs from './components/ImportDialogs.jsx';
@@ -134,6 +134,7 @@ function App({ initialLanguage = 'ar', onLogout, licenseStatus }) {
   const [saleCardsOffset, setSaleCardsOffset] = useState(0);
   const [saleCardsPageSize, setSaleCardsPageSize] = useState(25);
   const [preparingPrint, setPreparingPrint] = useState(false);
+  const [exportingHistory, setExportingHistory] = useState(false);
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [offset, setOffset] = useState(0);
@@ -151,14 +152,14 @@ function App({ initialLanguage = 'ar', onLogout, licenseStatus }) {
   const [copyNotice, setCopyNotice] = useState(null);
   const [importMetadata, setImportMetadata] = useState({ supplierId: '' });
   const [saleDialogOpen, setSaleDialogOpen] = useState(false);
-  const [saleForm, setSaleForm] = useState({ companyId: '', source: '', saleDate: today() });
+  const [saleForm, setSaleForm] = useState({ companyId: '', saleDate: today() });
   const [pendingSaleExport, setPendingSaleExport] = useState(null);
   const [selectedSale, setSelectedSale] = useState(null);
   const [saleCards, setSaleCards] = useState([]);
   const [saleCategory, setSaleCategory] = useState('');
   const [savingSale, setSavingSale] = useState(false);
   const [printingSale, setPrintingSale] = useState(false);
-  const [bulkSaleForm, setBulkSaleForm] = useState({ category: '', quantity: '', companyId: '', source: '', saleDate: today(), exportFormat: 'txt' });
+  const [bulkSaleForm, setBulkSaleForm] = useState({ category: '', quantity: '', companyId: '', saleDate: today(), exportFormat: 'txt' });
   const [bulkSaleRows, setBulkSaleRows] = useState([]);
   const bulkSaleBusy = useRef(false);
   const [savingBulkSale, setSavingBulkSale] = useState(false);
@@ -805,7 +806,6 @@ function App({ initialLanguage = 'ar', onLogout, licenseStatus }) {
     try {
       const stem = [
         sale?.company,
-        sale?.source,
         sale?.fileNumber,
         sale?.saleDate || today(),
       ].filter(Boolean).map(filePart).join('_') || `cards_${today()}`;
@@ -855,13 +855,39 @@ function App({ initialLanguage = 'ar', onLogout, licenseStatus }) {
     }
   };
 
+  const exportSalesHistory = async ({ saleIds, category, columns }) => {
+    if (exportingHistory) return;
+    setExportingHistory(true);
+    try {
+      if (typeof window.cardApp?.listSoldCardHistory !== 'function') throw new Error(t.salesHistoryRestart);
+      const matchingSales = new Set(saleIds);
+      const history = (await window.cardApp.listSoldCardHistory())
+        .filter((card) => matchingSales.has(card.saleId) && (!category || card.category === category));
+      if (!history.length) {
+        flash('warning', t.salesHistoryEmpty);
+        return;
+      }
+      const result = await window.cardApp.saveFile({
+        fileName: `CardFlow_sales_${today()}.xlsx`,
+        extension: 'xlsx',
+        data: XLSX.write(salesHistoryWorkbook(history, columns), { bookType: 'xlsx', type: 'base64', compression: true }),
+      });
+      if (!result.canceled) flash('success', t.fileSaved('XLSX'));
+    } catch (error) {
+      console.error('Unable to export sales history', error);
+      flash('error', t.exportFailed(localizeError(error, language)));
+    } finally {
+      setExportingHistory(false);
+    }
+  };
+
   const exportSelectedCards = async (format) => {
     try {
       const exportCards = await window.cardApp.getCardsByIds(selectedIds);
       if (!hasSingleCardCategory(exportCards)) throw new Error('Select cards from only one category.');
       if (format === 'pdf' || format === 'txt' || format === 'print') {
         setPendingSaleExport({ cards: exportCards, format });
-        setSaleForm({ companyId: '', source: '', saleDate: today() });
+        setSaleForm({ companyId: '', saleDate: today() });
         setSaleDialogOpen(true);
         return;
       }
@@ -927,7 +953,7 @@ function App({ initialLanguage = 'ar', onLogout, licenseStatus }) {
       if (typeof window.cardApp?.recordBulkSale !== 'function') throw new Error(t.bulkSaleRestart);
       const { sale, cards: soldCards } = await window.cardApp.recordBulkSale({
         category: row.category, quantity: Number(row.quantity), companyId: Number(bulkSaleForm.companyId),
-        source: bulkSaleForm.source, saleDate: bulkSaleForm.saleDate, exportFormat: 'txt',
+        saleDate: bulkSaleForm.saleDate, exportFormat: 'txt',
       });
       setBulkSaleRows((current) => current.filter((item) => item.category !== row.category));
       const soldIds = new Set(soldCards.map((card) => card.id));
@@ -951,7 +977,7 @@ function App({ initialLanguage = 'ar', onLogout, licenseStatus }) {
       if (typeof window.cardApp?.exportBulkSalesZip !== 'function') throw new Error(t.bulkExportAllRestart);
       const result = await window.cardApp.exportBulkSalesZip({
         rows: bulkSaleRows.map(({ category, quantity }) => ({ category, quantity: Number(quantity) })),
-        companyId: Number(bulkSaleForm.companyId), source: bulkSaleForm.source, saleDate: bulkSaleForm.saleDate,
+        companyId: Number(bulkSaleForm.companyId), saleDate: bulkSaleForm.saleDate,
         format,
       });
       if (result.canceled) return;
@@ -991,21 +1017,16 @@ function App({ initialLanguage = 'ar', onLogout, licenseStatus }) {
         cardIds: cardsToExport ? cardsToExport.map((card) => card.id) : selectedIds,
         exportFormat: format === 'print' ? null : format || null,
         companyId: Number(saleForm.companyId),
-        source: saleForm.source,
         saleDate: saleForm.saleDate,
       });
       setSelectedIds([]);
       setSaleDialogOpen(false);
       setPendingSaleExport(null);
-      setSaleForm({ companyId: '', source: '', saleDate: today() });
+      setSaleForm({ companyId: '', saleDate: today() });
       await refreshData();
       if (cardsToExport) {
-        const sale = {
-          ...result,
-          source: saleForm.source,
-        };
-        if (format === 'print') await printSaleCards(sale);
-        else await exportSaleFile(format, sale, cardsToExport.map((card) => ({ ...card, status: 'sold' })));
+        if (format === 'print') await printSaleCards(result);
+        else await exportSaleFile(format, result, cardsToExport.map((card) => ({ ...card, status: 'sold' })));
       } else {
         flash('success', t.saleSaved(result.count, result.fileNumber));
       }
@@ -1497,6 +1518,8 @@ function App({ initialLanguage = 'ar', onLogout, licenseStatus }) {
               onFromDateChange: (value) => setSaleDateFilter(setFromDate, value),
               onToDateChange: (value) => setSaleDateFilter(setToDate, value),
               onOpenSale: (id) => { setActivePage('sales'); openSaleDetails(id); },
+              onExportHistory: exportSalesHistory,
+              exportingHistory,
             },
           }}
         />

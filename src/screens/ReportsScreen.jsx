@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FiSearch } from 'react-icons/fi';
+import { FiDownload, FiSearch } from 'react-icons/fi';
+import ExportColumnsDialog from '../components/ExportColumnsDialog.jsx';
 import ListPagination from '../components/ListPagination.jsx';
 import SearchableSelect from '../components/SearchableSelect.jsx';
 import { PageIntro } from '../components/PageHeadings.jsx';
@@ -15,7 +16,6 @@ function SalesHistoryTable({
           <th scope="col" aria-label={t.rowNumber}>#</th>
           <th>{t.saleFilePrintId}</th>
           <th>{t.company}</th>
-          <th>{t.saleSource}</th>
           <th>{t.category}</th>
           <th>{t.supplierCompany}</th>
           <th>{t.date}</th>
@@ -37,7 +37,6 @@ function SalesHistoryTable({
                 <td>{offset + index + 1}</td>
                 <td className="code-cell">{sale.fileNumber}</td>
                 <td className="strong">{sale.company}</td>
-                <td>{sale.source || '—'}</td>
                 <td>{categoryLabels.join(', ') || '—'}</td>
                 <td>{supplierNames.join(', ') || '—'}</td>
                 <td>{sale.saleDate}</td>
@@ -49,7 +48,7 @@ function SalesHistoryTable({
               </tr>
             );
           })}
-          {!sales.length && <tr><td colSpan="10" className="empty-cell">{t.noSalesInPeriod}</td></tr>}
+          {!sales.length && <tr><td colSpan="9" className="empty-cell">{t.noSalesInPeriod}</td></tr>}
         </tbody>
       </table>
     </div>
@@ -61,10 +60,11 @@ export default function ReportsScreen({
   categoryFilter = '', companyFilter = '',
   search = '', onSearchChange,
   onCategoryChange, onCompanyChange, onFromDateChange, onToDateChange,
-  onOpenSale, preparingPrint,
+  onOpenSale, preparingPrint, onExportHistory, exportingHistory = false,
 }) {
   const [offset, setOffset] = useState(0);
   const [pageSize, setPageSize] = useState(25);
+  const [choosingColumns, setChoosingColumns] = useState(false);
   const historyScroll = useRef(null);
   const categoryOptions = new Map((categories || []).map(({ code, label }) => [code, label]));
   const companyOptions = new Map((companies || []).map(({ id, name }) => [String(id), name]));
@@ -125,6 +125,9 @@ export default function ReportsScreen({
           </SearchableSelect>
           <label className="date-filter">{t.from}<input type="date" value={fromDate} onChange={(event) => onFromDateChange(event.target.value)} /></label>
           <label className="date-filter">{t.to}<input type="date" value={toDate} onChange={(event) => onToDateChange(event.target.value)} /></label>
+          <button type="button" className="button button-outline screen-only" title={t.exportSalesHistoryHint} disabled={exportingHistory} onClick={() => setChoosingColumns(true)}>
+            <FiDownload />{exportingHistory ? t.exportingSalesHistory : t.exportSalesHistory}
+          </button>
         </div>
         <div className="screen-only sales-list">
           <SalesHistoryTable
@@ -157,6 +160,15 @@ export default function ReportsScreen({
           supplierOptions={supplierOptions}
         /></div>}
       </section>
+      {choosingColumns && <ExportColumnsDialog
+        t={t}
+        direction={direction}
+        onCancel={() => setChoosingColumns(false)}
+        onConfirm={(columns) => {
+          setChoosingColumns(false);
+          onExportHistory({ saleIds: filteredSales.map(({ id }) => id), category: categoryFilter, columns });
+        }}
+      />}
     </>
   );
 }

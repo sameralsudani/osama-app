@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('cardApp', {
   returnCardsByRange: (request) => ipcRenderer.invoke('cards:return-range', request),
   listSales: (filters) => ipcRenderer.invoke('sales:list', filters),
   getSaleCards: (saleId) => ipcRenderer.invoke('sales:cards', saleId),
+  listSoldCardHistory: () => ipcRenderer.invoke('sales:card-history'),
   listOrders: (filters) => ipcRenderer.invoke('orders:list', filters),
   listOrderDeletionReports: () => ipcRenderer.invoke('orders:deletion-reports'),
   getOrderDeletionReport: (reportId) => ipcRenderer.invoke('orders:deletion-report', reportId),

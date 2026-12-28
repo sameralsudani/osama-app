@@ -864,7 +864,7 @@ function createDatabase(databasePath) {
     const conditions = [];
     const params = {};
     if (query.trim()) {
-      conditions.push('(COALESCE(co.name, s.company) LIKE @query OR s.source LIKE @query OR s.file_number LIKE @query)');
+      conditions.push('(COALESCE(co.name, s.company) LIKE @query OR s.file_number LIKE @query)');
       params.query = `%${query.trim()}%`;
     }
     if (fromDate) {
@@ -932,6 +932,23 @@ function createDatabase(databasePath) {
     return { sale, cards };
   }
 
+  // One row per card per sale, so returned and resold cards keep every entry. PINs are deliberately excluded.
+  function listSoldCardHistory() {
+    return db.prepare(`
+      SELECT sc.sale_id AS saleId, c.serial, c.category, ${CARD_ID_SQL} AS cardId, s.file_number AS printId,
+        s.sale_date AS saleDate, COALESCE(co.name, s.company) AS company,
+        ${CARD_SOURCE_SQL} AS supplier, s.export_format AS exportFormat, c.batch, c.expires_on AS expiresOn,
+        CASE WHEN sc.returned_at IS NOT NULL THEN 'returned' ELSE 'sold' END AS status,
+        sc.returned_at AS returnedAt
+      FROM sale_cards sc
+      JOIN sales s ON s.id = sc.sale_id
+      JOIN cards c ON c.id = sc.card_id
+      LEFT JOIN companies co ON co.id = s.company_id
+      LEFT JOIN suppliers sp ON sp.id = c.supplier_id
+      ORDER BY s.sale_date, s.id, c.category, c.serial
+    `).all();
+  }
+
   const resetData = db.transaction(() => {
     db.exec(`
       DELETE FROM sale_cards;
@@ -965,6 +982,7 @@ function createDatabase(databasePath) {
     }),
     getCardsByIds,
     getSaleCards,
+    listSoldCardHistory,
     getOrderCards: (orderId, pagination = {}) => {
       getOrder(orderId);
       return listCards({ orderId, query: pagination.query, limit: pagination.limit, offset: pagination.offset });

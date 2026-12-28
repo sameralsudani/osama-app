@@ -10,12 +10,12 @@ function SalesTable({ rows, t, selectedSale, openSaleDetails, onReturnPrint, pre
   return (
     <div className={`table-scroll ${scrollClass}`} ref={scrollRef}>
       <table className="data-table">
-        <thead><tr><th scope="col" aria-label={t.rowNumber}>#</th><th>{t.saleFilePrintId}</th><th>{t.company}</th><th>{t.saleSource}</th><th>{t.category}</th><th>{t.date}</th><th>{t.cardCount}</th><th>{t.saleExportFormat}</th><th>{t.action}</th></tr></thead>
+        <thead><tr><th scope="col" aria-label={t.rowNumber}>#</th><th>{t.saleFilePrintId}</th><th>{t.company}</th><th>{t.category}</th><th>{t.date}</th><th>{t.cardCount}</th><th>{t.saleExportFormat}</th><th>{t.action}</th></tr></thead>
         <tbody>
           {rows.map((sale, index) => (
             <tr key={sale.id} className={selectedSale === sale.id ? 'selected-row' : ''}>
               <td>{offset + index + 1}</td>
-              <td className="code-cell">{sale.fileNumber}</td><td className="strong">{sale.company}</td><td>{sale.source || '—'}</td>
+              <td className="code-cell">{sale.fileNumber}</td><td className="strong">{sale.company}</td>
               <td>{Array.isArray(sale.categories) ? sale.categories.map(getCategoryLabel).join(', ') || '—' : t.salesCategoryRestart}</td>
               <td>{sale.saleDate}</td><td>{sale.count}</td>
               <td>{sale.exportFormat?.toUpperCase() || '—'}</td>
@@ -165,7 +165,7 @@ export default function SalesScreen({ t, direction, sales, salesOptions = sales,
             <button className="icon-button" onClick={closeDetails} aria-label={t.close} autoFocus><FiX /></button>
           </div>
           {notice && <div className={`notice ${notice.type}`} role="status"><span>{notice.text}</span><button onClick={dismissNotice} aria-label={t.closeNotice}><FiX /></button></div>}
-          <p className="detail-meta">{t.saleSource}: {selectedSaleRecord.source || '—'} <span>·</span> {t.date}: {selectedSaleRecord.saleDate} <span>·</span> {t.cards}: {visibleSaleCards.length}</p>
+          <p className="detail-meta">{t.date}: {selectedSaleRecord.saleDate} <span>·</span> {t.cards}: {visibleSaleCards.length}</p>
           {saleCategories.length > 1 && (
             <label>{t.saleCategory}
               <SearchableSelect
