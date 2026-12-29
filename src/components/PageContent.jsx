@@ -30,23 +30,13 @@ const screens = {
 };
 
 export default function PageContent({
-  t, language, activePage, isBulkReturn, rangeReturnMode, cardReturnRange, rangeMatches,
-  automaticBackup, backupDisabled, onConfigureBackup, notice, selectedSaleRecord,
+  t, activePage, isBulkReturn, rangeReturnMode, cardReturnRange, rangeMatches,
+  notice, selectedSaleRecord,
   onDismissNotice, loading, screenProps,
 }) {
   const Screen = screens[activePage];
   return (
     <div className={`page-content${activePage === 'inventory' || isBulkReturn ? ' inventory-page' : ''}${activePage === 'inventory' || (isBulkReturn && (!rangeReturnMode || (cardReturnRange && rangeMatches !== null))) ? ' inventory-list-page' : ''}${activePage === 'orders' ? ' orders-page' : ''}${activePage === 'sales' ? ' sales-page' : ''}`}>
-      {automaticBackup && <div className={`notice automatic-backup-notice ${automaticBackup.error || automaticBackup.restartRequired ? 'error' : automaticBackup.directory ? 'success' : 'warning'}`} role="status">
-        <span>{automaticBackup.restartRequired ? t.backupRestart
-          : automaticBackup.error ? t.automaticBackupFailed(automaticBackup.error)
-          : automaticBackup.running ? t.automaticBackupRunning
-          : automaticBackup.lastBackupAt ? t.automaticBackupLast(automaticBackup.lastBackupPath, new Date(automaticBackup.lastBackupAt).toLocaleString(language === 'ar' ? 'ar' : 'en'))
-          : automaticBackup.directory ? t.automaticBackupPending : t.automaticBackupReminder}</span>
-        {!automaticBackup.restartRequired && <button type="button" disabled={backupDisabled || automaticBackup.running} onClick={onConfigureBackup}>
-          {automaticBackup.directory ? t.automaticBackupChangeFolder : t.automaticBackupChooseFolder}
-        </button>}
-      </div>}
       {notice && !(activePage === 'sales' && selectedSaleRecord) && <div className={`notice ${notice.type}`} role="status"><span>{notice.text}</span><button onClick={onDismissNotice} aria-label={t.closeNotice}><FiX /></button></div>}
       {loading && <div className="loading-bar" aria-label={t.loading} />}
       {Screen && <Screen

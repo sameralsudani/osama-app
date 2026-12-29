@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../App.jsx';
 import { messages } from '../i18n.js';
@@ -6,6 +6,51 @@ import { categories, dashboard, t } from './test-helpers.jsx';
 
 describe('Data management', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('shows backup status and folder controls in the header across pages', async () => {
+    let updateStatus;
+    const configureAutomaticBackup = vi.fn().mockResolvedValue({ canceled: true });
+    const backupStatus = { directory: '/backups', lastBackupAt: '2026-12-29T05:31:52Z', lastBackupPath: '/backups/latest.sqlite' };
+    vi.stubGlobal('cardApp', {
+      getDashboard: vi.fn().mockResolvedValue(dashboard),
+      listCards: vi.fn().mockResolvedValue({ cards: [], total: 0 }),
+      listSales: vi.fn().mockResolvedValue([]),
+      listCategories: vi.fn().mockResolvedValue(categories),
+      getVersion: vi.fn().mockResolvedValue('1.0.0'),
+      getAutomaticBackupStatus: vi.fn().mockResolvedValue(backupStatus),
+      onAutomaticBackupStatus: vi.fn((listener) => { updateStatus = listener; return () => {}; }),
+      configureAutomaticBackup,
+    });
+    const { container } = render(<App initialLanguage="en" licenseStatus={{ blocked: false, expiresAt: '2027-01-25T00:00:00.000Z' }} />);
+    const toggle = await screen.findByRole('button', { name: t.automaticBackupStatus });
+    const header = container.querySelector('.topbar');
+    expect(header.contains(toggle)).toBe(true);
+    expect(container.querySelector('.page-content .automatic-backup-notice')).toBeNull();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(toggle);
+    const details = header.querySelector('.automatic-backup-notice');
+    expect(details.textContent).toContain('/backups/latest.sqlite');
+    fireEvent.click(within(details).getByRole('button', { name: t.automaticBackupChangeFolder }));
+    await waitFor(() => expect(configureAutomaticBackup).toHaveBeenCalledOnce());
+    fireEvent.keyDown(toggle, { key: 'Escape' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(toggle);
+
+    fireEvent.click(within(container.querySelector('.main-nav')).getByRole('button', { name: t.navDataManagement }));
+    act(() => updateStatus({ directory: '/backups', error: 'Drive unavailable' }));
+    const errorToggle = screen.getByRole('button', { name: t.automaticBackupAttention });
+    expect(within(header).getByRole('status').textContent).toContain('Drive unavailable');
+    fireEvent.click(errorToggle);
+    expect(header.querySelector('.automatic-backup-notice').textContent).toContain('Drive unavailable');
+    act(() => updateStatus({ directory: '/backups', running: true }));
+    expect(within(header.querySelector('.automatic-backup-notice')).getByRole('button', { name: t.automaticBackupChangeFolder }).disabled).toBe(true);
+    act(() => updateStatus({ restartRequired: true }));
+    expect(header.querySelector('.automatic-backup-notice').textContent).toContain(t.backupRestart);
+    expect(within(header.querySelector('.automatic-backup-notice')).queryByRole('button')).toBeNull();
+    act(() => updateStatus({ directory: '' }));
+    expect(screen.getByRole('button', { name: t.automaticBackupSetup })).toBeTruthy();
+    expect(within(header.querySelector('.automatic-backup-notice')).getByRole('button', { name: t.automaticBackupChooseFolder })).toBeTruthy();
+  });
 
   it('keeps backup, restore and reset behind the bottom sidebar tab and preserves their actions', async () => {
     let finishBackup;

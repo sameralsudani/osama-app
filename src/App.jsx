@@ -22,6 +22,7 @@ import { getNextLanguage, localizeError, messages } from './i18n.js';
 import { withMissingExpirationDate } from './import-queue.js';
 import { cardExportRows, filePart, formatCardTxt, getCategoryLabel, hasSingleCardCategory, parseUploadedSheet, parseUploadedTextFile, pdfFileName, salesHistoryWorkbook, setCategoryRegistry, today, txtFileName } from './utils.js';
 import BulkReturnDialog from './components/BulkReturnDialog.jsx';
+import AutomaticBackupStatus from './components/AutomaticBackupStatus.jsx';
 import CopyableIdentifier from './components/CopyableIdentifier.jsx';
 import ImportDialogs from './components/ImportDialogs.jsx';
 import InventoryPagination from './components/InventoryPagination.jsx';
@@ -1232,6 +1233,8 @@ function App({ initialLanguage = 'ar', onLogout, licenseStatus }) {
         <header className="topbar">
           <img className="topbar-logo" src={masalLogo} alt="Masal" />
           <div className="topbar-actions">
+            <AutomaticBackupStatus t={t} language={language} status={automaticBackup}
+              disabled={configuringBackup || backingUp || restoring || resetting} onConfigure={configureAutomaticBackup} />
             <label className="search-field global-search"><FiSearch /><input value={cardQuery} disabled={savingBulkReturn || (isBulkReturn && rangeReturnMode)} onChange={(event) => {
               if (isBulkReturn) setReturnFilters({ ...returnFilters, query: event.target.value, offset: 0 });
               else { setSearch(event.target.value); setOffset(0); }
@@ -1245,15 +1248,11 @@ function App({ initialLanguage = 'ar', onLogout, licenseStatus }) {
 
         <PageContent
           t={t}
-          language={language}
           activePage={activePage}
           isBulkReturn={isBulkReturn}
           rangeReturnMode={rangeReturnMode}
           cardReturnRange={cardReturnRange}
           rangeMatches={rangeMatches}
-          automaticBackup={automaticBackup}
-          backupDisabled={configuringBackup || backingUp || restoring || resetting}
-          onConfigureBackup={configureAutomaticBackup}
           notice={notice}
           selectedSaleRecord={selectedSaleRecord}
           onDismissNotice={() => setNotice(null)}
