@@ -24,7 +24,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('lists every active category with its current available count', () => {
+it('lists only active categories with available cards and updates when counts change', () => {
   const { rerender } = render(<InventoryCategoriesScreen
     t={t}
     categories={categories}
@@ -37,9 +37,9 @@ it('lists every active category with its current available count', () => {
   const rows = within(table).getAllByRole('row').slice(1);
   expect(rows.map((row) => within(row).getAllByRole('cell').map((cell) => cell.textContent))).toEqual([
     ['1', 'First', '4'],
-    ['2', 'Sold out', '0'],
-    ['3', 'No cards', '0'],
   ]);
+  expect(within(table).queryByText('Sold out')).toBeNull();
+  expect(within(table).queryByText('No cards')).toBeNull();
   expect(within(table).queryByText('Deleted')).toBeNull();
   rerender(<InventoryCategoriesScreen
     t={t}
@@ -52,13 +52,22 @@ it('lists every active category with its current available count', () => {
   expect(within(screen.getByText('Renamed').closest('tr')).getAllByRole('cell')[2].textContent).toBe('2');
   rerender(<InventoryCategoriesScreen
     t={t}
-    categories={[]}
-    dashboard={dashboard}
+    categories={categories}
+    dashboard={{ ...dashboard, categories: [{ category: 'A', available: 0 }] }}
     loading={false}
     dashboardLoaded
     view="list"
   />);
-  expect(screen.getByText(t.noCategories)).toBeTruthy();
+  expect(screen.getByText(t.noAvailableCategories)).toBeTruthy();
+  rerender(<InventoryCategoriesScreen
+    t={t}
+    categories={categories}
+    dashboard={{ ...dashboard, categories: [{ category: 'A', available: 0 }] }}
+    loading={false}
+    dashboardLoaded
+    view="grid"
+  />);
+  expect(screen.getByText(t.noAvailableCategories)).toBeTruthy();
 });
 
 it('opens from the sidebar, refreshes categories, and retries failed counts', async () => {
@@ -75,13 +84,14 @@ it('opens from the sidebar, refreshes categories, and retries failed counts', as
   expect(await screen.findByText(t.inventoryCountsUnavailable)).toBeTruthy();
   expect(screen.queryByRole('table')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: t.retry }));
-  expect(await screen.findByText('No cards')).toBeTruthy();
+  expect(await screen.findByText('First')).toBeTruthy();
   expect(within(screen.getByText('First').closest('tr')).getAllByRole('cell')[2].textContent).toBe('4');
+  expect(screen.queryByText('No cards')).toBeNull();
   expect(screen.queryByText('Deleted')).toBeNull();
   expect(window.cardApp.listCategories).toHaveBeenCalledTimes(2);
 });
 
-it('switches views and opens available cards, including for empty categories', async () => {
+it('switches views, hides empty categories, and opens available cards', async () => {
   window.cardApp = {
     listCategories: vi.fn().mockResolvedValue(categories),
     listCompanies: vi.fn().mockResolvedValue([]),
@@ -97,13 +107,15 @@ it('switches views and opens available cards, including for empty categories', a
   fireEvent.click(screen.getByRole('button', { name: t.navInventoryCategories }));
   fireEvent.click(await screen.findByRole('button', { name: t.folderView }));
   expect(screen.getByRole('button', { name: t.folderView }).getAttribute('aria-pressed')).toBe('true');
-  const emptyFolder = screen.getByRole('button', { name: t.openInventoryCategory('No cards') });
-  expect(within(emptyFolder).getByText(t.bulkSaleAvailable(0))).toBeTruthy();
-  fireEvent.click(emptyFolder);
+  expect(screen.queryByRole('button', { name: t.openInventoryCategory('No cards') })).toBeNull();
+  expect(screen.queryByRole('button', { name: t.openInventoryCategory('Sold out') })).toBeNull();
+  const availableFolder = screen.getByRole('button', { name: t.openInventoryCategory('First') });
+  expect(within(availableFolder).getByText(t.bulkSaleAvailable(4))).toBeTruthy();
+  fireEvent.click(availableFolder);
   await waitFor(() => expect(window.cardApp.listCards).toHaveBeenLastCalledWith(expect.objectContaining({
-    query: '', status: 'available', category: 'C', offset: 0,
+    query: '', status: 'available', category: 'A', offset: 0,
   })));
-  expect(screen.getByLabelText(t.category).value).toBe('No cards');
+  expect(screen.getByLabelText(t.category).value).toBe('First');
   expect(screen.getByLabelText(t.status).value).toBe(t.available);
   fireEvent.click(screen.getByRole('button', { name: t.navInventoryCategories }));
   expect((await screen.findByRole('button', { name: t.folderView })).getAttribute('aria-pressed')).toBe('true');

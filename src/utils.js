@@ -3,6 +3,7 @@
 import * as XLSX from 'xlsx';
 import defaultCategoryTags from '../electron/assets/category-tags.json' with { type: 'json' };
 import { filePart, formatLocalDateTime, txtFileName as buildTxtFileName } from '../electron/card-txt.mjs';
+import { SALES_HISTORY_COLUMNS as historyColumns } from '../electron/sales-history-columns.mjs';
 export { filePart, formatCardTxt, formatLocalDateTime } from '../electron/card-txt.mjs';
 
 let categoryTags = defaultCategoryTags;
@@ -45,21 +46,10 @@ export const cardExportRows = (cards, sale = {}) => cards.map((card) => ({
   Batch: card.batch || '',
 }));
 
-export const SALES_HISTORY_COLUMNS = [
-  { key: 'number', header: '#', value: (card, index) => index + 1 },
-  { key: 'serial', header: 'Serial number', value: (card) => card.serial },
-  { key: 'category', header: 'Category', value: (card) => getCategoryLabel(card.category) },
-  { key: 'cardId', header: 'Card ID', value: (card) => card.cardId },
-  { key: 'printId', header: 'File/Print ID', value: (card) => card.printId },
-  { key: 'saleDate', header: 'Sale date', value: (card) => card.saleDate },
-  { key: 'company', header: 'Company', value: (card) => card.company || '' },
-  { key: 'supplier', header: 'Supplier', value: (card) => card.supplier || '' },
-  { key: 'exportFormat', header: 'Export format', value: (card) => card.exportFormat?.toUpperCase() || '' },
-  { key: 'batch', header: 'Batch', value: (card) => card.batch || '' },
-  { key: 'expiresOn', header: 'Expiry date', value: (card) => card.expiresOn || '' },
-  { key: 'status', header: 'Status', value: (card) => card.status === 'returned' ? 'Returned' : 'Sold' },
-  { key: 'returnedAt', header: 'Returned at', value: (card) => card.returnedAt || '' },
-];
+export const SALES_HISTORY_COLUMNS = historyColumns.map((column) => ({
+  ...column,
+  value: (card, index) => column.value(card, index, getCategoryLabel),
+}));
 
 // The exported report is always in English, whatever the app language.
 export const salesHistoryWorkbook = (history, columnKeys) => {

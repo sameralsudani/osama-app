@@ -1,6 +1,7 @@
 const { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { Worker } = require('node:worker_threads');
 const { createDatabase } = require('./database.cjs');
 const { createBackup, createVerifiedBackup, restoreBackup } = require('./backup.cjs');
 const { createAutomaticBackupManager } = require('./automatic-backup.cjs');
@@ -9,6 +10,7 @@ const { formatCardTxt, formatLocalDateTime, txtFileName } = require('./card-txt.
 const { createEncryptedZip } = require('./secure-zip.cjs');
 const { createLocalAuth } = require('./local-auth.cjs');
 const { createLicenseManager } = require('./license.cjs');
+const { validateSalesHistoryRequest } = require('./sales-history-columns.mjs');
 
 let mainWindow;
 let database;
@@ -20,6 +22,7 @@ let automaticBackup;
 let automaticBackupTimer;
 let nextAutomaticAttempt = 0;
 let bulkExportInProgress = false;
+let historyExportInProgress = false;
 let localAuth;
 let authenticated = false;
 let windowSession = 0;
@@ -293,6 +296,52 @@ function registerHandlers() {
   handle('sales:list', (_event, filters) => database.listSales(filters));
   handle('sales:cards', (_event, saleId) => database.getSaleCards(saleId));
   handle('sales:card-history', () => database.listSoldCardHistory());
+  handle('sales:export-history', async (_event, request) => {
+    validateSalesHistoryRequest(request);
+    if (historyExportInProgress) throw new Error('A sales history export is already in progress.');
+    historyExportInProgress = true;
+    let temporary;
+    let temporaryDirectory;
+    try {
+      if (!request.saleIds.length) return { empty: true };
+      const selection = await dialog.showSaveDialog(mainWindow, {
+        defaultPath: `CardFlow_sales_${new Date().toLocaleDateString('en-CA')}.xlsx`,
+        filters: [{ name: 'Excel workbook', extensions: ['xlsx'] }],
+      });
+      if (selection.canceled) return { canceled: true };
+      if (!selection.filePath) throw new Error('Select an export file.');
+      if (path.extname(selection.filePath).toLowerCase() !== '.xlsx') throw new Error('Choose an .xlsx export file.');
+      temporaryDirectory = await fs.mkdtemp(path.join(path.dirname(selection.filePath), '.cardflow-report-'));
+      temporary = path.join(temporaryDirectory, 'report.xlsx');
+      const result = await new Promise((resolve, reject) => {
+        const worker = new Worker(path.join(__dirname, 'sales-history-worker.cjs'), {
+          workerData: { databasePath: path.join(app.getPath('userData'), 'cards.sqlite'), destination: selection.filePath, temporary, request },
+        });
+        let response;
+        worker.on('message', (message) => { response = message; });
+        worker.once('error', reject);
+        worker.once('exit', (code) => {
+          if (code !== 0 || !response) reject(new Error(`Sales history export stopped unexpectedly (code ${code}).`));
+          else if (response.error) reject(new Error(response.error));
+          else resolve(response.result);
+        });
+      });
+      return result.empty ? result : { canceled: false, filePath: selection.filePath };
+    } finally {
+      try {
+        if (temporaryDirectory) {
+          try {
+            await fs.unlink(temporary);
+          } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+          }
+          await fs.rmdir(temporaryDirectory);
+        }
+      } finally {
+        historyExportInProgress = false;
+      }
+    }
+  });
   handle('orders:list', (_event, filters) => database.listOrders(filters));
   handle('orders:deletion-reports', () => database.listOrderDeletionReports());
   handle('orders:deletion-report', (_event, reportId) => database.getOrderDeletionReport(reportId));
@@ -606,7 +655,7 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 app.on('before-quit', (event) => {
-  if (restoreInProgress || resetInProgress || backupInProgress || bulkExportInProgress) {
+  if (restoreInProgress || resetInProgress || backupInProgress || bulkExportInProgress || historyExportInProgress) {
     event.preventDefault();
     return;
   }

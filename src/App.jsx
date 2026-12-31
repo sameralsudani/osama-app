@@ -20,7 +20,7 @@ import * as XLSX from 'xlsx';
 import masalLogo from './assets/masal-logo.png';
 import { getNextLanguage, localizeError, messages } from './i18n.js';
 import { withMissingExpirationDate } from './import-queue.js';
-import { cardExportRows, filePart, formatCardTxt, getCategoryLabel, hasSingleCardCategory, parseUploadedSheet, parseUploadedTextFile, pdfFileName, salesHistoryWorkbook, setCategoryRegistry, today, txtFileName } from './utils.js';
+import { cardExportRows, filePart, formatCardTxt, getCategoryLabel, hasSingleCardCategory, parseUploadedSheet, parseUploadedTextFile, pdfFileName, setCategoryRegistry, today, txtFileName } from './utils.js';
 import BulkReturnDialog from './components/BulkReturnDialog.jsx';
 import AutomaticBackupStatus from './components/AutomaticBackupStatus.jsx';
 import CopyableIdentifier from './components/CopyableIdentifier.jsx';
@@ -860,19 +860,12 @@ function App({ initialLanguage = 'ar', onLogout, licenseStatus }) {
     if (exportingHistory) return;
     setExportingHistory(true);
     try {
-      if (typeof window.cardApp?.listSoldCardHistory !== 'function') throw new Error(t.salesHistoryRestart);
-      const matchingSales = new Set(saleIds);
-      const history = (await window.cardApp.listSoldCardHistory())
-        .filter((card) => matchingSales.has(card.saleId) && (!category || card.category === category));
-      if (!history.length) {
+      if (typeof window.cardApp?.exportSalesHistory !== 'function') throw new Error(t.salesHistoryRestart);
+      const result = await window.cardApp.exportSalesHistory({ saleIds, category, columns });
+      if (result.empty) {
         flash('warning', t.salesHistoryEmpty);
         return;
       }
-      const result = await window.cardApp.saveFile({
-        fileName: `CardFlow_sales_${today()}.xlsx`,
-        extension: 'xlsx',
-        data: XLSX.write(salesHistoryWorkbook(history, columns), { bookType: 'xlsx', type: 'base64', compression: true }),
-      });
       if (!result.canceled) flash('success', t.fileSaved('XLSX'));
     } catch (error) {
       console.error('Unable to export sales history', error);

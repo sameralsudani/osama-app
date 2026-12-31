@@ -13,6 +13,7 @@ function createAutomaticBackupManager(database, settingsPath) {
   let loadError = null;
   let error = null;
   let running = false;
+  let unavailableBackups = 0;
 
   const status = () => ({
     directory: settings.directory,
@@ -20,6 +21,7 @@ function createAutomaticBackupManager(database, settingsPath) {
     lastBackupPath: settings.lastBackupPath,
     running,
     error: loadError || error,
+    unavailableBackups,
   });
 
   async function save(next) {
@@ -67,8 +69,31 @@ function createAutomaticBackupManager(database, settingsPath) {
     if (!path.isAbsolute(directory)) throw new Error('Choose an absolute backup folder.');
     const info = await fs.stat(directory);
     if (!info.isDirectory()) throw new Error('The backup destination is not a folder.');
+    directory = path.resolve(directory);
+    if (path.basename(directory).toLowerCase() === FOLDER.toLowerCase()) {
+      directory = path.dirname(directory);
+    }
+    const availableDirectories = new Map();
+    const backups = [];
+    for (const backup of settings.backups) {
+      const backupDirectory = path.dirname(backup.path);
+      if (!availableDirectories.has(backupDirectory)) {
+        try {
+          await fs.stat(backupDirectory);
+          availableDirectories.set(backupDirectory, true);
+        } catch (statError) {
+          if (statError.code !== 'ENOENT') throw statError;
+          availableDirectories.set(backupDirectory, false);
+        }
+      }
+      if (availableDirectories.get(backupDirectory)) backups.push(backup);
+    }
     await fs.mkdir(path.join(directory, FOLDER), { recursive: true, mode: 0o700 });
-    await save({ ...settings, directory, lastBackupAt: null });
+    const removed = settings.backups.length - backups.length;
+    const lastBackupPath = settings.lastBackupPath && !backups.some((backup) => backup.path === settings.lastBackupPath)
+      ? null : settings.lastBackupPath;
+    await save({ ...settings, directory, lastBackupAt: null, lastBackupPath, backups });
+    unavailableBackups = removed;
     error = null;
   }
 

@@ -56,7 +56,10 @@ test('expiry permits backup/export and reinstalling restores access without chan
     ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
     dialog: {
       showOpenDialog: async () => ({ canceled: false, filePaths: [directory] }),
-      showSaveDialog: async () => ({ canceled: false, filePath: path.join(directory, 'data.json') }),
+      showSaveDialog: async (_window, options) => ({
+        canceled: false,
+        filePath: path.join(directory, options.filters[0].extensions[0] === 'xlsx' ? 'history.xlsx' : 'data.json'),
+      }),
       showMessageBox: async () => ({ response: 1 }),
     },
   };
@@ -64,7 +67,7 @@ test('expiry permits backup/export and reinstalling restores access without chan
     install(start);
     db.importCards([{ serial: '12345678901', pin: '01234567890123', category: 'EV1' }]);
     const buyer = db.saveCompany({ name: 'Existing buyer' });
-    db.recordSale({ cardIds: [1], companyId: buyer.id, saleDate: '2026-12-26' });
+    const sale = db.recordSale({ cardIds: [1], companyId: buyer.id, saleDate: '2026-12-26' });
     const salesBeforeReinstall = db.listSales();
     const ordersBeforeReinstall = db.listOrders();
     vm.runInNewContext(fs.readFileSync(mainPath, 'utf8'), {
@@ -84,9 +87,13 @@ test('expiry permits backup/export and reinstalling restores access without chan
     const active = await handlers.get('license:status')(null);
     assert.equal(active.blocked, false);
     assert.equal((await handlers.get('cards:dashboard')(null)).total, 1);
+    const report = await handlers.get('sales:export-history')(null, { saleIds: [sale.id], category: '', columns: ['serial'] });
+    assert.equal(report.canceled, false);
+    assert.equal(require('xlsx').readFile(report.filePath).Sheets.Sales.A2.v, '12345678901');
     time = start + 30 * 24 * 60 * 60 * 1000;
     await assert.rejects(handlers.get('cards:dashboard')(null), /expired/);
     await assert.rejects(handlers.get('cards:import')(null, [], {}), /expired/);
+    await assert.rejects(handlers.get('sales:export-history')(null, { saleIds: [sale.id], category: '', columns: ['serial'] }), /expired/);
     await assert.rejects(handlers.get('database:restore')(null, 'en'), /expired/);
     await assert.rejects(handlers.get('database:reset')(null, 'en'), /expired/);
     assert.equal((await handlers.get('license:status')(null)).reason, 'expired');

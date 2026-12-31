@@ -90,3 +90,36 @@ test('invalid saved settings stop automatic backups rather than overwriting trac
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('choosing a folder stops tracking unavailable old backups without deleting them or nesting backup folders', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'card-auto-change-'));
+  const database = createDatabase(path.join(directory, 'cards.sqlite'));
+  try {
+    const oldDestination = path.join(directory, 'old');
+    const newDestination = path.join(directory, 'new');
+    fs.mkdirSync(oldDestination);
+    fs.mkdirSync(newDestination);
+    const manager = createAutomaticBackupManager(database, path.join(directory, 'settings.json'));
+    await manager.configure(oldDestination);
+    const start = Date.UTC(2026, 0, 1);
+    for (let day = 0; day < 7; day += 1) await manager.run(start + day * DAY);
+    fs.renameSync(oldDestination, `${oldDestination}-moved`);
+    const selected = path.join(newDestination, 'CardFlow-automatic-backups');
+    fs.mkdirSync(selected);
+    await manager.configure(selected);
+    assert.equal(manager.status().directory, newDestination);
+    assert.equal(manager.status().unavailableBackups, 7);
+    assert.equal(manager.status().lastBackupPath, null);
+    await manager.run(start + 7 * DAY);
+    assert.equal(manager.status().error, null);
+    assert.equal(path.dirname(manager.status().lastBackupPath), selected);
+    assert.equal(fs.existsSync(path.join(selected, 'CardFlow-automatic-backups')), false);
+    assert.equal(fs.readdirSync(path.join(`${oldDestination}-moved`, 'CardFlow-automatic-backups')).length, 7);
+    await manager.configure(newDestination);
+    assert.equal(manager.status().unavailableBackups, 0);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(directory, 'settings.json'), 'utf8')).backups.length, 1);
+  } finally {
+    database.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

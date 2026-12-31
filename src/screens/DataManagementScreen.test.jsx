@@ -50,6 +50,9 @@ describe('Data management', () => {
     act(() => updateStatus({ directory: '' }));
     expect(screen.getByRole('button', { name: t.automaticBackupSetup })).toBeTruthy();
     expect(within(header.querySelector('.automatic-backup-notice')).getByRole('button', { name: t.automaticBackupChooseFolder })).toBeTruthy();
+    act(() => updateStatus({ directory: '/backups', unavailableBackups: 7 }));
+    expect(within(header).getByRole('status').textContent).toContain(t.automaticBackupUntracked(7));
+    expect(header.querySelector('.automatic-backup-notice').textContent).toContain(t.automaticBackupUntracked(7));
   });
 
   it('keeps backup, restore and reset behind the bottom sidebar tab and preserves their actions', async () => {

@@ -46,7 +46,7 @@ Build outputs are written to `release`.
 
 The dashboard shows total, available, and sold cards; sales for today; inventory totals by category; and recent sale files. The inventory summary lists only categories with available cards; the overall totals still include every category. The installed app version appears in the footer. Use the language button at the top of the window to switch between Arabic and English. Use the sidebar to move between Inventory, Import, Sales, and Reports.
 
-Open **Inventory by Category** in the sidebar to see the available-card count for every active category, including zero-stock categories. Deleted categories are not shown. Switch between **List view** and **Folder view**, then open a category to see its available cards in Inventory & Search. The view choice lasts until the app is restarted.
+Open **Inventory by Category** in the sidebar to see active categories with available cards and their counts. Categories without available cards and deleted categories are not shown. Switch between **List view** and **Folder view**, then open a category to see its available cards in Inventory & Search. The view choice lasts until the app is restarted.
 
 ## 3. Import cards
 
@@ -191,6 +191,8 @@ PDFs and direct card printing use one English receipt-style card with the Asiace
 
 **Export Excel** on the Reports page saves one `.xlsx` file of the sold, printed, or exported cards that match the current filters (search, category, company, From, and To). With a category selected, only cards in that category are included. Clear the filters to export everything since the beginning. Before saving, a popup lets you tick the columns to include (all are ticked by default); choose **Confirm export** or **Cancel**. The file is always in English, even when the app is in Arabic (names you entered stay as written). Each row has the serial number, category, card ID, file/print ID, sale date, company, supplier, export format, batch, expiry date, status, and return date. A card that was returned and sold again has a row for each sale. PINs are not included. Sales removed by deleting a supplier order or resetting the database are not included.
 
+Large exports run in the background and can take time; keep the app open until it reports success or an error. When a report exceeds Excel's worksheet row limit, it continues on additional sheets in the same file.
+
 Reports uses exactly the same filters as Sales: search, category, company, From, and To. Search by buyer company or file/print ID. Reports and Sales keep separate search text.
 
 The Reports table follows the Sales table's layout and styling, including export format and **View details**, with an additional registered card-supplier column.
@@ -208,6 +210,8 @@ Data is stored in `cards.sqlite` under the application’s user-data directory:
 Open **Data management** at the bottom of the sidebar and choose **Back up database**, then select a destination folder. The app creates a uniquely named `.sqlite` snapshot of the current database, including cards, suppliers, buyer companies, orders, and sale history, while the app is open. Cancelling the folder picker creates no backup. The app reports the saved location or an error; repeat the action whenever you want a manual backup.
 
 Open the automatic-backup indicator in the top bar to see its status. Choose **Choose folder** to enable automatic backups and create the first one immediately. The app saves verified snapshots in a `CardFlow-automatic-backups` subfolder and shows the latest location or an error. It attempts another backup 24 hours after the last one while running, or when it next opens if one was missed. Failed attempts are retried while the app is open. The app keeps the seven most recent tracked automatic backups; manual backups are never deleted. If an older tracked file was changed, replaced, or its drive is unavailable, the app reports the problem instead of deleting it. Use **Change folder** to choose another destination.
+
+When choosing a folder, the app stops tracking backups in folders that no longer exist and reports how many records were removed; it does not delete those files. Backups on a disconnected drive will no longer be managed automatically, so reconnect it first if you want to keep tracking them. Selecting the `CardFlow-automatic-backups` folder itself uses that folder rather than creating another inside it.
 
 Choose a secure folder on a separate drive or a trusted cloud-synced location: a backup on the same computer may be lost with it. The backup contains card PINs and other sensitive data, so restrict access and protect it appropriately.
 

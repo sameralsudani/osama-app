@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import ReportsScreen from './ReportsScreen.jsx';
+import App from '../App.jsx';
 import { categories, chooseOption, sales, t } from './test-helpers.jsx';
 
 describe('ReportsScreen', () => {
@@ -165,5 +166,37 @@ describe('ReportsScreen', () => {
     />);
     expect(within(container.querySelector('.report-history .print-only')).getByText('FILE-31')).toBeTruthy();
     expect(within(within(container.querySelector('.report-history .print-only')).getByText('FILE-1').closest('tr')).getAllByRole('cell')[0].textContent).toBe('1');
+  });
+
+  it('sends filtered report selections to the desktop exporter without fetching card history', async () => {
+    const exportSalesHistory = vi.fn().mockResolvedValue({ canceled: false });
+    const listSoldCardHistory = vi.fn();
+    vi.stubGlobal('cardApp', {
+      getDashboard: vi.fn().mockResolvedValue({ categories: [] }),
+      listCards: vi.fn().mockResolvedValue({ cards: [], total: 0 }),
+      listSales: vi.fn().mockResolvedValue(sales),
+      listCategories: vi.fn().mockResolvedValue(categories),
+      listSuppliers: vi.fn().mockResolvedValue([]),
+      listCompanies: vi.fn().mockResolvedValue([]),
+      getVersion: vi.fn().mockResolvedValue('0.1.18'),
+      exportSalesHistory,
+      listSoldCardHistory,
+    });
+    const { unmount } = render(<App initialLanguage="en" />);
+    try {
+      fireEvent.click(await screen.findByRole('button', { name: t.navReports }));
+      await screen.findByText('PRINT-1');
+      fireEvent.click(screen.getByRole('button', { name: t.exportSalesHistory }));
+      fireEvent.click(screen.getByRole('checkbox', { name: t.selectAllColumns }));
+      fireEvent.click(screen.getByRole('checkbox', { name: t.exportColumnLabels.serial }));
+      fireEvent.click(screen.getByRole('button', { name: t.confirmExport }));
+      await waitFor(() => expect(exportSalesHistory).toHaveBeenCalledWith({
+        saleIds: [1, 2], category: '', columns: ['serial'],
+      }));
+      expect(listSoldCardHistory).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+      vi.unstubAllGlobals();
+    }
   });
 });
